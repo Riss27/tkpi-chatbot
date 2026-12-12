@@ -1,0 +1,45 @@
+# Catatan Implementasi
+
+Berkas ini mencatat setiap keputusan pembangunan yang **tidak dirinci secara eksplisit**
+di Bab 4, serta setiap penyimpangan dari dokumen skripsi. Tujuannya agar subbab 5.1
+(Pembahasan) dapat menjelaskan sistem yang benar-benar dibangun, bukan yang diasumsikan
+saat perancangan.
+
+**Aturan pencatatan:** setiap parameter baru atau penyimpangan wajib ditambahkan pada
+commit yang sama dengan kode yang memakainya. Jangan menumpuk catatan di akhir.
+
+## Format
+
+| Kolom | Isi |
+|---|---|
+| Tanggal | Tanggal commit |
+| Fase | Fase pengerjaan proyek |
+| Keputusan / Parameter | Nilai atau perilaku yang dipilih |
+| Alasan | Dasar pemilihan |
+| Rujukan Bab 4 | Bagian dokumen yang mendekati, atau "tidak dirinci" |
+| Status | Tetap / Akan diubah di Prototipe 2 |
+
+## Catatan
+
+| Tanggal | Fase | Keputusan / Parameter | Alasan | Rujukan Bab 4 | Status |
+|---|---|---|---|---|---|
+| 2026-12-12 | 0 | `GEMINI_API_KEY` dibaca lewat `env('GEMINI_API_KEY')` di `config/services.php` | Kunci tidak boleh ada di kode dan tidak boleh terekspos ke frontend | NFR-02 | Tetap |
+| 2026-12-12 | 0 | Nama service: `TdeeService`, `RagService`, `GeminiService`, `MenuValidationService` | Mengikuti penamaan pada rancangan arsitektur | 4.7 | Tetap |
+| 2026-12-12 | 1 | Kolom gizi makro (`protein_g`, `lemak_g`, `karbohidrat_g`), `sumber`, dan `catatan` dari CSV sumber dibuang | Tabel `tkpi_foods` hanya butuh 8 kolom; sistem hanya menghitung energi | Tabel 4.9 | Tetap |
+| 2026-12-12 | 1 | Nama kelompok `Gula, Sirup dan Konfeksio` diperbaiki menjadi `Gula, Sirup dan Konfeksi` | Typo pada data sumber; TKPI memiliki 12 kelompok resmi | Tabel 4.9 | Tetap |
+| 2026-12-12 | 1 | `protected $table = 'tkpi_foods'` ditulis eksplisit pada model `TkpiFood` | Penebakan otomatis Eloquent menghasilkan `tkpi_food` sehingga seeder gagal | tidak dirinci | Tetap |
+| 2026-12-12 | 1 | Tabel bawaan `users`, `sessions`, `cache`, `jobs` tetap dipertahankan | Bagian dari skeleton Laravel dan dipakai driver session/cache | tidak dirinci | Tetap |
+| 2026-12-13 | 2 | Kuota kandidat RAG per komponen: karbo 14, protein hewani 18, protein nabati 8, sayur 11, buah 8, pelengkap 6 (total 65) | Titik tengah setiap rentang Tabel 4.15; total 65 berada dalam batas 50-80 | Tabel 4.15, SR-07 | Tetap |
+| 2026-12-13 | 2 | Batas energi per 100 g hanya diterapkan pada komponen karbohidrat (Serealia + Umbi) | Bab 4.4.1 memberi contoh batas pada Serealia/Umbi saja; menerapkan ke semua kelompok akan menghapus minyak dan daging olahan | 4.4.1 | Tetap |
+| 2026-12-13 | 2 | Batas energi: TDEE < 2000 → ≤200 kkal/100 g; 2000 ≤ TDEE ≤ 3000 → ≤350; TDEE > 3000 → tanpa batas | Menerjemahkan arah 4.4.1 (rendah-sedang vs padat energi). Batas inklusif/eksklusif tidak disebut Bab 4, sehingga ditetapkan di sini | 4.4.1 (tanpa angka) | Tetap |
+| 2026-12-13 | 2 | Pembagi kelas TDEE memakai nilai `tdee_kcal`, bukan `activity_level` | Nilai TDEE adalah variabel yang benar-benar dibandingkan dalam CCR | tidak dirinci | Tetap |
+| 2026-12-13 | 2 | Fallback RAG: bila hasil satu komponen di bawah kuota setelah filter, ulangi komponen itu tanpa batas energi; bila total < 50, tambah acak dari sisa pool | Kuota Tabel 4.15 harus tetap terpenuhi agar rentang 50-80 kandidat tidak dilanggar | Tabel 4.15 | Tetap |
+| 2026-12-13 | 2 | Sliding window riwayat percakapan = 8 pesan terakhir sebelum pesan terbaru; pesan terbaru dikirim sebagai blok terpisah | Titik tengah rentang 6-10; memisahkan pesan terbaru mencegah duplikasi | SR-10, NFR-03, 4.5.1 | Tetap |
+| 2026-12-13 | 2 | `tkpi_food_id` yang dikirim ke Gemini dan dikembalikan model adalah `tkpi_foods.id` (BIGINT), bukan `tkpi_code` | `responseSchema` menuntut INTEGER; konsisten dengan rancangan skema JSON | 4.5.1, Tabel 4.17 | Tetap |
+| 2026-12-13 | 2 | `calculated_energy_kcal` diisi sama dengan `llm_claimed_energy_kcal` pada Prototipe 1 | Prototipe 1 belum melakukan hitung ulang TKPI; kolom audit sudah diisi sejak awal | 1.5, 3 Tahap 5 | Diubah di Prototipe 2 |
+| 2026-12-13 | 2 | `total_energy_kcal`, `energy_diff_kcal`, `ccr_percent`, `is_compliant` diisi dari jumlah estimasi LLM; `retry_count = 0` | Sama seperti di atas; nilainya indikatif dan diberi label "belum tervalidasi" di UI | 1.5 | Diubah di Prototipe 2 |
+| 2026-12-13 | 2 | Tidak ada pengecekan `tkpi_food_id` terhadap tabel `tkpi_foods` sebelum simpan; ID fiktif ditolak oleh foreign key, transaksi di-rollback, kejadian dicatat ke log | Pengecekan ID adalah bagian validasi Prototipe 2; kegagalan FK pada Prototipe 1 menjadi temuan yang mendasari perbaikan | 1.5, 3 Tahap 8, NFR-04 | Diubah di Prototipe 2 |
+| 2026-12-13 | 2 | `Log::warning` saat penyimpanan gagal memuat daftar `tkpi_food_id`, jumlah ID total, dan jumlah ID tidak dikenal | Angka ini menjadi bahan persentase "ID tidak dikenal" pada Bab 5 | tidak dirinci | Diubah di Prototipe 2 |
+| 2026-12-13 | 2 | Token sesi anonim berupa UUID disimpan di Laravel Session dan cookie `tkpi_session` (httpOnly, sameSite lax, 1 tahun) | Sistem tanpa autentikasi; profil perlu diikat ke satu browser | tidak dirinci | Tetap |
+| 2026-12-13 | 2 | Tidak ada auto-retry pada Prototipe 1 (baik kegagalan API maupun ID tidak valid) | Prototipe 1 hanya menguji keterhubungan komponen dan format keluaran | 3 Tahap 5 | Diubah di Prototipe 2 |
+| 2026-12-13 | 2 | UC-03 (pertanyaan lanjutan/variasi menu) dan UC-04 (riwayat sesi) tidak termasuk Fase 2 | Keduanya bergantung pada validasi dan riwayat yang baru dibangun pada Prototipe 2 | 1.5, 3 Tahap 5 | Dikerjakan pada Fase 3 (Prototipe 2) |
