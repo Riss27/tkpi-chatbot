@@ -71,7 +71,7 @@ class ProfileController extends Controller
         );
 
         return redirect()
-            ->route('profile.show')
+            ->route('chat.index')
             ->with('success', 'Profil tersimpan. Target energi harian Anda '
                 .number_format($result['tdee_kcal'], 2, ',', '.').' kkal.');
     }

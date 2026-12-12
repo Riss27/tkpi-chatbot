@@ -34,7 +34,7 @@ class ProfileTest extends TestCase
 
     public function test_profil_tersimpan_dengan_bmr_dan_tdee_benar(): void
     {
-        $this->post('/profile', $this->validPayload())->assertRedirect('/profile');
+        $this->post('/profile', $this->validPayload())->assertRedirect('/chat');
 
         $profile = UserProfile::sole();
         $this->assertSame(1592.50, (float) $profile->bmr_kcal);
