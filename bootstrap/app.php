@@ -14,6 +14,9 @@ return Application::configure(basePath: dirname(__DIR__))
     ->withMiddleware(function (Middleware $middleware): void {
         $middleware->web(append: [
             \App\Http\Middleware\HandleInertiaRequests::class,
+            // Dijalankan setelah StartSession agar token bisa ditulis ke
+            // session, dan sebelum controller supaya token selalu tersedia.
+            \App\Http\Middleware\EnsureSessionToken::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {

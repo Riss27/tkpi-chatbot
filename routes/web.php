@@ -1,8 +1,11 @@
 <?php
 
+use App\Http\Controllers\ProfileController;
 use Illuminate\Support\Facades\Route;
 use Inertia\Inertia;
 
-Route::get('/', fn () => Inertia::render('Home', [
-    'appName' => config('app.name'),
-]));
+// Halaman depan hanya pengantar; pengguna langsung diarahkan mengisi profil.
+Route::get('/', fn () => Inertia::render('Home'))->name('home');
+
+Route::get('/profile', [ProfileController::class, 'show'])->name('profile.show');
+Route::post('/profile', [ProfileController::class, 'store'])->name('profile.store');
