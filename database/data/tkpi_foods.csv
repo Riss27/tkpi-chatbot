@@ -1,0 +1,201 @@
+kode,nama_pangan,kelompok,energi_kkal,bdd_persen
+AP0001,Nasi,Serealia,180,100
+AP0005,Nasi beras merah,Serealia,149,100
+AP0002,Nasi tim,Serealia,120,100
+AP0009,Nasi jagung,Serealia,355,100
+AP0092,Nasi rames,Serealia,155,100
+AP0318,Nasi uduk,Serealia,101,100
+AP0447,Nasi goreng,Serealia,240,100
+AP0450,Nasi kuning,Serealia,139,100
+AP0405,"Bubur nasi, beras putih",Serealia,355,100
+AP0122,"Nasi beras giling, goreng",Serealia,199,100
+AR0001,"Beras giling, mentah",Serealia,359,100
+AR0033,"Beras merah, mentah",Serealia,360,100
+AR0012,"Beras tumbuk, mentah",Serealia,354,100
+AR0008,"Beras ketan putih tumbuk, mentah",Serealia,361,100
+AR0030,"Beras basmati, mentah",Serealia,371,100
+AR0022,"Jagung manis, segar",Serealia,97,89
+AR0016,"Jagung kuning pipil, kering, mentah",Serealia,366,100
+AP0374,Tepung gandum/tepung terigu,Serealia,333,100
+AP0376,Tepung maizena,Serealia,341,100
+AP0029,Biskuit,Serealia,458,100
+AP0022,Mi kering,Serealia,339,100
+AP0021,"Mi basah, mentah",Serealia,88,100
+AP0306,"Mi instan goreng, kering, berbumbu",Serealia,470,100
+AP0312,Mie ramen,Serealia,415,100
+AP0007,Bihun goreng instan,Serealia,381,100
+AP0345,Roti tawar,Serealia,312,100
+AP0329,Roti asin,Serealia,326,100
+AP0470,Roti abon,Serealia,429,100
+AP0116,"Bagelen, roti kering",Serealia,375,100
+AP0126,Biapong (roti pawa),Serealia,421,100
+AP0481,Nasi bambu,Serealia,141,100
+AP0438,Nasi pulut,Serealia,137,100
+BR0013,"Kentang, segar",Umbi,67,91
+BP0111,"Kentang, goreng",Umbi,218,100
+BP0112,"Kentang, kukus",Umbi,62,100
+BR0016,"Ketela pohon/singkong, segar",Umbi,154,75
+BR0029,"Ubi jalar manis, segar",Umbi,83,85
+BR0030,"Ubi jalar merah, segar",Umbi,151,86
+BR0031,"Ubi jalar putih, segar",Umbi,88,86
+BR0045,"Ubi jalar ungu, mentah",Umbi,147,90
+BR0037,"Keladi/talas, segar",Umbi,163,83
+BR0025,"Talas bogor, segar",Umbi,108,82
+BR0019,"Sagu aren, segar",Umbi,231,80
+BR0018,"Sagu aren, kering",Umbi,355,100
+BR0005,"Bengkuang, segar",Umbi,42,94
+BR0009,"Ganyong, umbi, segar",Umbi,77,65
+BP0023,Bubur sagu,Umbi,167,100
+CP0077,"Tempe kedelai murni, mentah","Kacang, Biji dan Bean",201,100
+CP0076,"Tempe kedelai murni, goreng","Kacang, Biji dan Bean",350,100
+CP0082,Tempe pasar,"Kacang, Biji dan Bean",150,100
+CP0083,"Tempe pasar, goreng","Kacang, Biji dan Bean",336,100
+CP0061,"Tahu, mentah","Kacang, Biji dan Bean",89,100
+CP0062,Tahu goreng,"Kacang, Biji dan Bean",115,100
+CP0160,Tahu sutra/tahu jepang/tahu cina,"Kacang, Biji dan Bean",63,100
+CP0051,Oncom,"Kacang, Biji dan Bean",187,100
+CR0014,"Kacang hijau, segar","Kacang, Biji dan Bean",323,100
+CR0061,"Kacang hijau, kering, mentah","Kacang, Biji dan Bean",323,100
+CR0070,"Kacang tanah, mentah","Kacang, Biji dan Bean",555,70
+CR0017,"Kacang kedelai, kering","Kacang, Biji dan Bean",381,100
+CR0026,"Kacang merah, kering","Kacang, Biji dan Bean",314,100
+CR0008,"Kacang ercis, segar","Kacang, Biji dan Bean",129,45
+CR0079,"Edamame, mentah","Kacang, Biji dan Bean",132,100
+CP0181,Bubur kacang hijau,"Kacang, Biji dan Bean",105,100
+DR0008,"Bayam, segar",Sayur,18,71
+DP0002,"Bayam, rebus",Sayur,23,100
+DR0100,"Kangkung, segar",Sayur,35,62
+DP0014,"Kangkung, rebus",Sayur,27,100
+DR0042,"Daun kol sawi, segar",Sayur,27,87
+DR0166,"Wortel, segar",Sayur,41,80
+DP0020,"Wortel, rebus",Sayur,32,100
+DR0013,"Buncis, segar",Sayur,41,90
+DR0177,"Brokoli, segar",Sayur,37,79
+DR0044,"Daun kubis, segar",Sayur,51,75
+DR0083,"Gambas/oyong/blustru, segar",Sayur,21,85
+DR0130,"Nangka muda/tewel/gori, segar",Sayur,57,80
+DR0090,"Jamur tiram, segar",Sayur,30,92
+DR0093,"Jengkol, segar",Sayur,192,100
+DR0002,"Ale, toge, segar",Sayur,37,100
+DP0017,"Taoge, goreng",Sayur,88,100
+DR0035,"Daun katuk/cangko manis/simani/cekuh, segar",Sayur,74,100
+DR0190,"Daun melinjo, segar",Sayur,116,88
+DR0072,"Daun singkong ambon, segar",Sayur,162,87
+DR0058,"Daun oyong, segar",Sayur,26,65
+DR0005,"Bakung/daun bawang, segar",Sayur,27,100
+DR0188,"Cimongkak/tekokak, (keluarga terong-terongan)",Sayur,19,100
+DR0097,"Kacang panjang, segar",Sayur,31,97
+DR0161,"Tomat merah, segar",Sayur,28,100
+DR0123,"Labu siam, segar",Sayur,30,80
+DR0328,"Terung hijau/terung medan/terung telunjuk, mentah",Sayur,45,93
+DR0330,Timun apel/mentimun apel,Sayur,8,55
+DP0013,"Kangkung, kukus",Sayur,37,100
+DP0011,"Kacang panjang, kukus",Sayur,47,100
+DP0021,"Wortel, kukus",Sayur,42,100
+ER0074,"Pisang ambon, segar",Buah,108,60
+ER0159,Pisang abu-abu,Buah,109,75
+ER0003,"Apel malang, segar",Buah,57,88
+ER0116,"Apel merah, segar",Buah,58,88
+ER0073,"Pepaya, segar",Buah,51,80
+ER0054,Mangga,Buah,52,65
+ER0148,Mangga apel,Buah,64,80
+ER0035,"Jeruk bali, segar",Buah,53,62
+ER0037,Jeruk garut-keprok,Buah,49,71
+ER0105,"Semangka, segar",Buah,31,46
+ER0067,"Melon, segar",Buah,37,55
+ER0001,"Alpukat, segar",Buah,85,61
+ER0070,"Nanas, segar",Buah,44,60
+ER0097,"Rambutan, segar",Buah,76,40
+ER0100,"Salak pondoh, segar",Buah,87,59
+ER0022,"Duku, segar",Buah,70,100
+ER0031,"Jambu biji merah, segar",Buah,55,99
+ER0114,Anggur,Buah,45,100
+ER0157,Pir hijau,Buah,43,85
+ER0208,"Stroberi, segar",Buah,37,100
+ER0044,"Kedondong, segar",Buah,47,58
+ER0104,"Sawo manila, segar",Buah,92,79
+ER0071,"Nangka masak pohon, segar",Buah,117,100
+ER0023,"Durian, segar",Buah,123,100
+ER0064,"Manggis, segar",Buah,70,30
+ER0006,"Belimbing, segar",Buah,40,86
+ER0065,"Markisa, segar",Buah,144,100
+ER0106,"Sirsak, segar",Buah,65,68
+ER0145,Kurma,Buah,128,95
+ER0141,Kiwi,Buah,57,85
+FR0005,"Ayam, daging, segar",Daging dan Unggas,298,100
+FP0120,"Ayam, daging, bagian dada, bakar",Daging dan Unggas,234,100
+FP0121,"Ayam, daging, bagian dada, goreng",Daging dan Unggas,224,100
+FP0122,"Ayam, daging, bagian dada, rebus",Daging dan Unggas,193,100
+FP0129,"Ayam, daging, goreng",Daging dan Unggas,351,100
+FP0130,"Ayam, daging, rebus",Daging dan Unggas,241,100
+FP0440,"Ayam, daging, panggang",Daging dan Unggas,393,100
+FR0019,"Kambing, daging, segar",Daging dan Unggas,149,100
+FP0149,Bakso sapi,Daging dan Unggas,166,100
+FP0338,Nugget ayam,Daging dan Unggas,245,100
+FP0146,Bakso ayam,Daging dan Unggas,196,100
+FP0264,"Hati ampela ayam, rebus",Daging dan Unggas,105,100
+FP0446,"Daging sapi, rebus",Daging dan Unggas,482,100
+FP0062,"Daging sapi, rendang, masakan",Daging dan Unggas,193,100
+FP0061,"Daging sapi, rawon, masakan",Daging dan Unggas,60,100
+FP0011,"Abon, sapi",Daging dan Unggas,404,100
+FR0041,"Ayam kampung,daging, segar",Daging dan Unggas,298,58
+FP0115,"Ayam kampung, daging, goreng",Daging dan Unggas,185,100
+FP0117,"Ayam kampung daging, tumis",Daging dan Unggas,532,58
+FP0030,"Ayam goreng Pasundan, bagian paha",Daging dan Unggas,245,100
+FP0447,Ayam balado,Daging dan Unggas,288,100
+FP0450,Ayam rica-rica,Daging dan Unggas,272,100
+GR0046,"Ikan mas, segar","Ikan, Kerang dan Udang",86,60
+GR0164,"Ikan nila/kamboja/nila merah, segar","Ikan, Kerang dan Udang",87,80
+GR0312,"Lele, segar","Ikan, Kerang dan Udang",112,60
+GR0098,"Gurami/gurame, segar","Ikan, Kerang dan Udang",102,50
+GR0007,"Ikan bandeng, segar","Ikan, Kerang dan Udang",123,61
+GR0070,"Ikan tongkol, segar","Ikan, Kerang dan Udang",100,100
+GR0050,"Ikan oci/kembung/boto-boto, segar","Ikan, Kerang dan Udang",125,50
+GR0334,Tenggiri,"Ikan, Kerang dan Udang",119,45
+GR0053,"Ikan patin, segar","Ikan, Kerang dan Udang",132,100
+GR0012,"Ikan bawal/petruk, segar","Ikan, Kerang dan Udang",91,50
+GR0145,Ikan dori,"Ikan, Kerang dan Udang",97,38
+GR0245,Ikan salmon,"Ikan, Kerang dan Udang",237,62
+GR0084,"Udang, segar","Ikan, Kerang dan Udang",91,68
+GR0003,"Cumi-cumi, segar","Ikan, Kerang dan Udang",75,80
+GP0787,"Ikan kakap merah, bakar","Ikan, Kerang dan Udang",106,80
+GP1131,"Ikan teri nasi, kering, goreng","Ikan, Kerang dan Udang",232,100
+GP0040,"Ikan teri nasi, kering, mentah","Ikan, Kerang dan Udang",144,100
+GR0037,"Ikan kima (kerang besar), segar","Ikan, Kerang dan Udang",70,19
+GP0112,"Bandeng, ikan, goreng","Ikan, Kerang dan Udang",278,61
+GP0111,"Bandeng, ikan, bakar","Ikan, Kerang dan Udang",149,61
+GP0860,"Ikan lele asap, goreng","Ikan, Kerang dan Udang",386,100
+GP1221,"Kembung (oci), ikan, bakar","Ikan, Kerang dan Udang",161,57
+GR0225,"Ikan pindang, tongkol","Ikan, Kerang dan Udang",112,100
+GP0992,"Ikan rengis/tongkol kecil, goreng","Ikan, Kerang dan Udang",272,100
+GR0233,Ikan rengis/tongkol kecil,"Ikan, Kerang dan Udang",100,100
+HR0002,"Telur ayam ras, segar",Telur,154,89
+HP0022,"Telur ayam ras, rebus",Telur,138,100
+HP0021,"Telur ayam ras, goreng",Telur,233,100
+HP0001,"Telur ayam, dadar, masakan",Telur,251,100
+HR0001,"Telur ayam kampung, segar",Telur,174,87
+HP0013,"Telur ayam kampung, rebus",Telur,174,100
+HP0050,"Telur puyuh, rebus",Telur,171,90
+HR0008,"Telur bebek tambak, segar",Telur,187,86
+JR0006,"Susu sapi, segar",Susu,61,100
+JP0056,Susu cair kemasan/susu uht,Susu,60,100
+JP0007,Susu kental manis,Susu,343,100
+JP0003,Keju,Susu,326,100
+JP0011,"Yoghurt, segar",Susu,52,100
+JP0001,Es krim,Susu,210,100
+JP0107,Susu sapi instan bubuk/tepung susu,Susu,495,100
+KP0002,Mentega,Lemak dan Minyak,742,100
+KR0011,Minyak kelapa,Lemak dan Minyak,870,100
+KR0012,Minyak kelapa sawit,Lemak dan Minyak,884,100
+KP0003,Santan (dengan air),Lemak dan Minyak,122,100
+KR0015,Kelapa kukur/parut,Lemak dan Minyak,326,100
+KP0001,Margarin,Lemak dan Minyak,720,100
+MP0005,Gula aren,"Gula, Sirup dan Konfeksi",368,100
+MP0010,Madu,"Gula, Sirup dan Konfeksi",294,100
+QR0003,Air kelapa muda,Minuman,16,100
+QR0009,Air temulawak,Minuman,69,100
+QR0226,"Air dalam kemasan, bermerek",Minuman,0,100
+AP0115,Air tajin,Serealia,30,100
+AP0350,Sereal (quakers oat/oatmeal/oat milk mix berries/ havermout/ dll),Serealia,398,100
+KR0014,Minyak zaitun,Lemak dan Minyak,884,100
+JP0010,"Susu skim, segar",Susu,36,100
