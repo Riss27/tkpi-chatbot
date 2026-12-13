@@ -40,7 +40,7 @@ return [
                 'Ayam, daging, bagian dada, rebus',
             ],
             'alasan' => 'Nama TKPI tidak membedakan bentuk potongan fillet.',
-            'keputusan' => null,
+            'keputusan' => 'diterima',
         ],
         [
             'profil' => 'P03',
@@ -52,7 +52,7 @@ return [
                 'Ayam, daging, bagian dada, rebus',
             ],
             'alasan' => 'Kueri tidak menyebut cara pengolahan.',
-            'keputusan' => null,
+            'keputusan' => 'ditolak',
         ],
         [
             'profil' => 'P05',
@@ -63,7 +63,7 @@ return [
                 'Telur ayam kampung, rebus',
             ],
             'alasan' => 'Dua entri sama-sama rebus; kueri tidak menyebut ras atau kampung.',
-            'keputusan' => null,
+            'keputusan' => 'diterima',
         ],
     ],
 

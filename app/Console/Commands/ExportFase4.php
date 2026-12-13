@@ -477,7 +477,7 @@ class ExportFase4 extends Command
                             'energi_klaim_model' => $claimed,
                             'sumber_pemetaan' => 'id',
                             'tkpi_food_id' => $food?->id ?? '',
-                            'tkpi_code' => $food?->food_code ?? '',
+                            'tkpi_code' => $food?->tkpi_code ?? '',
                             'food_name' => $food?->food_name ?? '',
                             'energi_tkpi_100g' => $tkpiEnergy100g,
                             'energi_tkpi_butir' => $tkpiEnergyItem,
@@ -543,7 +543,7 @@ class ExportFase4 extends Command
                             'energi_klaim_model' => $claimed,
                             'sumber_pemetaan' => 'nama',
                             'tkpi_food_id' => $food?->id ?? '',
-                            'tkpi_code' => $food?->food_code ?? '',
+                            'tkpi_code' => $food?->tkpi_code ?? '',
                             'food_name' => $food?->food_name ?? '',
                             'energi_tkpi_100g' => $tkpiEnergy100g ?? '',
                             'energi_tkpi_butir' => $tkpiEnergyItem ?? '',
@@ -617,69 +617,22 @@ class ExportFase4 extends Command
     }
 
     /**
-     * @param  Collection<int, TkpiFood>  $allFoods
-     * @return array{status: string, score: float, food: TkpiFood|null}
-     */
-    private function matchFoodName(string $queryName, Collection $allFoods): array
-    {
-        $normalizedQuery = strtolower(trim(preg_replace('/[^a-z0-9\s]+/i', ' ', $queryName) ?? ''));
-        $queryTokens = array_values(array_unique(array_filter(preg_split('/\s+/', $normalizedQuery) ?: [])));
+ * @param  Collection<int, TkpiFood>  $allFoods
+ * @return array{status: string, score: float, food: TkpiFood|null, kandidat_seri: array<int, array<string, mixed>>, catatan: string|null}
+ */
+private function matchFoodName(string $queryName, Collection $allFoods): array
+{
+    $res = $this->foodNameMatcher->match($queryName);
+    $id = $res['tkpi_food_id'];
 
-        if ($queryTokens === []) {
-            return ['status' => 'tidak ditemukan', 'score' => 0.0, 'food' => null];
-        }
-
-        if ($this->foodNameMatcher !== null && method_exists($this->foodNameMatcher, 'match')) {
-            /** @var mixed $res */
-            $res = $this->foodNameMatcher->match($queryName, $allFoods);
-            if (is_array($res) && isset($res['status'])) {
-                return [
-                    'status' => (string) $res['status'],
-                    'score' => (float) ($res['score'] ?? 0.0),
-                    'food' => $res['food'] instanceof TkpiFood ? $res['food'] : null,
-                ];
-            }
-        }
-
-        $bestScore = 0.0;
-        $scored = [];
-
-        foreach ($allFoods as $food) {
-            $candNorm = strtolower(trim(preg_replace('/[^a-z0-9\s]+/i', ' ', (string) $food->food_name) ?? ''));
-            $candTokens = array_flip(array_filter(preg_split('/\s+/', $candNorm) ?: []));
-            $matchedCount = 0;
-            foreach ($queryTokens as $tok) {
-                if (isset($candTokens[$tok])) {
-                    $matchedCount++;
-                }
-            }
-            $score = round($matchedCount / count($queryTokens), 4);
-            if ($score > $bestScore) {
-                $bestScore = $score;
-            }
-            if ($score > 0) {
-                $scored[] = ['score' => $score, 'food' => $food];
-            }
-        }
-
-        usort($scored, fn ($a, $b) => $b['score'] <=> $a['score']);
-
-        if ($bestScore >= 0.92) {
-            $top = $scored[0];
-            $tied = array_filter($scored, fn ($s) => abs($top['score'] - $s['score']) <= 0.02);
-            if (count($tied) > 1) {
-                return ['status' => 'verifikasi manual', 'score' => $top['score'], 'food' => $top['food']];
-            }
-
-            return ['status' => 'cocok', 'score' => $top['score'], 'food' => $top['food']];
-        }
-
-        if ($bestScore >= 0.75) {
-            return ['status' => 'kemungkinan', 'score' => $bestScore, 'food' => $scored[0]['food'] ?? null];
-        }
-
-        return ['status' => 'tidak ditemukan', 'score' => $bestScore, 'food' => null];
-    }
+    return [
+        'status' => $res['status'],
+        'score' => $res['score'],
+        'food' => $id !== null ? $allFoods->get($id) : null,
+        'kandidat_seri' => $res['kandidat_seri'],
+        'catatan' => $res['catatan'],
+    ];
+}
 
     /**
      * @param  array<int, array<string, mixed>>  $rows
