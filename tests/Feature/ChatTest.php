@@ -366,6 +366,55 @@ class ChatTest extends TestCase
         $this->assertStringContainsString(number_format(self::TDEE, 2, '.', ''), $text);
     }
 
+    public function test_ccr_awal_dicatat_dari_percobaan_pertama_sebelum_retry(): void
+    {
+        $this->profile();
+
+        $low = $this->validMeals(scale: 0.5);
+
+        Http::fakeSequence()
+            ->push($this->geminiBody('recommendation', $low))
+            ->push($this->geminiBody('recommendation', $this->validMeals()))
+            ->whenEmpty(Http::response([], 500));
+
+        $this->actingAsVisitor()
+            ->post('/chat', ['message' => 'Buatkan menu satu hari'])
+            ->assertRedirect('/chat');
+
+        $recommendation = MealRecommendation::sole();
+
+        // ccr_awal = CCR respons pertama (50% target), bukan hasil retry.
+        $awal = $this->expectedTotal($low) / self::TDEE;
+        $this->assertSame(round((1 - abs(1 - $awal)) * 100, 2), (float) $recommendation->initial_ccr_percent);
+        $this->assertLessThan(90.0, (float) $recommendation->initial_ccr_percent);
+        $this->assertGreaterThanOrEqual(90.0, (float) $recommendation->ccr_percent);
+        $this->assertNotEquals(
+            (float) $recommendation->initial_ccr_percent,
+            (float) $recommendation->ccr_percent,
+        );
+    }
+
+    public function test_ccr_awal_sama_dengan_ccr_akhir_bila_tanpa_retry(): void
+    {
+        $this->profile();
+
+        Http::fakeSequence()
+            ->push($this->geminiBody('recommendation', $this->validMeals()))
+            ->whenEmpty(Http::response([], 500));
+
+        $this->actingAsVisitor()
+            ->post('/chat', ['message' => 'Buatkan menu satu hari'])
+            ->assertRedirect('/chat');
+
+        $recommendation = MealRecommendation::sole();
+
+        $this->assertSame(0, $recommendation->retry_count);
+        $this->assertSame(
+            (float) $recommendation->ccr_percent,
+            (float) $recommendation->initial_ccr_percent,
+        );
+    }
+
     public function test_ccr_tetap_di_luar_toleransi_tetap_disimpan_dengan_penanda(): void
     {
         $this->profile();

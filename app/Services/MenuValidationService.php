@@ -30,6 +30,31 @@ class MenuValidationService
     public const MIN_ITEMS_PER_MEAL = 2;
 
     /**
+     * CCR percobaan pertama yang strukturnya valid pada satu eksekusi.
+     *
+     * Dipakai sebagai kolom `ccr_awal` pada ekspor Fase 4: nilai sebelum
+     * auto-retry gramasi. Untuk eksekusi yang lolos pada percobaan pertama,
+     * nilainya sama dengan CCR akhir.
+     */
+    private ?float $initialCcrPercent = null;
+
+    /**
+     * Mulai eksekusi baru. Wajib dipanggil sekali per permintaan/eksekusi agar
+     * CCR percobaan pertama tidak terbawa dari eksekusi sebelumnya (mis. pada
+     * command pengujian yang memproses banyak profil dalam satu proses).
+     */
+    public function resetRun(): void
+    {
+        $this->initialCcrPercent = null;
+    }
+
+    /** CCR percobaan pertama pada eksekusi berjalan; null bila belum ada. */
+    public function initialCcrPercent(): ?float
+    {
+        return $this->initialCcrPercent;
+    }
+
+    /**
      * Tahap 1: kelengkapan struktur dan keabsahan ID.
      *
      * Kondisi dinyatakan valid bila ketiga waktu makan ada, setiap waktu makan
@@ -137,6 +162,10 @@ class MenuValidationService
     /**
      * Tahap 3: selisih energi dan Caloric Compliance Rate.
      *
+     * Nilai CCR pertama yang dihitung pada eksekusi berjalan disimpan sebagai
+     * CCR awal (sebelum retry gramasi). Pemanggilan berikutnya, yaitu hasil
+     * retry, tidak menimpanya.
+     *
      * @return array{energy_diff_kcal: float, ccr_percent: float, is_compliant: bool}
      */
     public function computeCcr(float $totalKcal, float $tdeeKcal): array
@@ -147,6 +176,8 @@ class MenuValidationService
 
         $diff = round($totalKcal - $tdeeKcal, 2);
         $ccr = round((1 - abs($tdeeKcal - $totalKcal) / $tdeeKcal) * 100, 2);
+
+        $this->initialCcrPercent ??= $ccr;
 
         return [
             'energy_diff_kcal' => $diff,

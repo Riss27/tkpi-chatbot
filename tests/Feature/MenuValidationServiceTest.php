@@ -195,4 +195,28 @@ class MenuValidationServiceTest extends TestCase
         $this->assertStringContainsString('75.00%', $feedback);
         $this->assertStringContainsString('90%', $feedback);
     }
+
+    public function test_ccr_pertama_dicatat_sebelum_retry_dan_tidak_ditimpa(): void
+    {
+        $this->service->resetRun();
+
+        // Percobaan pertama: 2000 kkal dari target 2000 -> CCR 100.
+        $this->service->computeCcr(2000.0, 2000.0);
+        $this->assertSame(100.0, $this->service->initialCcrPercent());
+
+        // Retry: 1500 kkal -> CCR 75. CCR awal tidak boleh berubah.
+        $retry = $this->service->computeCcr(1500.0, 2000.0);
+        $this->assertSame(75.0, $retry['ccr_percent']);
+        $this->assertSame(100.0, $this->service->initialCcrPercent());
+    }
+
+    public function test_reset_run_mengosongkan_ccr_awal(): void
+    {
+        $this->service->computeCcr(1500.0, 2000.0);
+        $this->assertSame(75.0, $this->service->initialCcrPercent());
+
+        $this->service->resetRun();
+
+        $this->assertNull($this->service->initialCcrPercent());
+    }
 }

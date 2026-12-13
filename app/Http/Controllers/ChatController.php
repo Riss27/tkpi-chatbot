@@ -158,6 +158,10 @@ class ChatController extends Controller
         $ccrRetries = 0;
         $attempt = 0;
 
+        // CCR awal dihitung dari percobaan pertama, jadi catatan eksekusi
+        // sebelumnya harus dibersihkan lebih dulu.
+        $this->validationService->resetRun();
+
         while ($attempt < self::MAX_ATTEMPTS) {
             $attempt++;
 
@@ -272,6 +276,7 @@ class ChatController extends Controller
                 'total_energy_kcal' => $calculated['total_kcal'],
                 'energy_diff_kcal' => $compliance['energy_diff_kcal'],
                 'ccr_percent' => $compliance['ccr_percent'],
+                'initial_ccr_percent' => $this->validationService->initialCcrPercent(),
                 'is_compliant' => $compliance['is_compliant'],
                 'retry_count' => $retryCount,
             ]);

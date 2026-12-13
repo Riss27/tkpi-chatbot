@@ -19,6 +19,7 @@ class MealRecommendation extends Model
         'total_energy_kcal',
         'energy_diff_kcal',
         'ccr_percent',
+        'initial_ccr_percent',
         'is_compliant',
         'retry_count',
     ];
@@ -30,6 +31,7 @@ class MealRecommendation extends Model
             'total_energy_kcal' => 'decimal:2',
             'energy_diff_kcal' => 'decimal:2',
             'ccr_percent' => 'decimal:2',
+            'initial_ccr_percent' => 'decimal:2',
             'is_compliant' => 'boolean',
             'retry_count' => 'integer',
         ];
