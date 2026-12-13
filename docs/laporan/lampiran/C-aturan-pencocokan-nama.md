@@ -5,7 +5,7 @@ Kondisi 2, sehingga prosedur pada Subbab 3.2.3 dan Subbab 5.4.1 dapat diperiksa
 ulang. Sumber aturan adalah `config/pencocokan.php` dan
 `app/Services/FoodNameMatcher.php`. Hash per komponen: konfigurasi `74d114f`,
 matcher `a67caaf`, data 58 butir `7bc3ac9`, tes dan docs `1b33d45`. Tag
-pembekuan dipasang pada Gate E sebagai `[HASH TAG FINAL]`. Daftar kata, sinonim,
+pembekuan dipasang pada Gate E sebagai `freeze-uji-p2` (`f9d22a3`). Daftar kata, sinonim,
 dan ambang tidak boleh diubah setelah hasil P01-P20 dilihat.
 
 ## C.1 Tahapan pencocokan
@@ -99,16 +99,12 @@ diputuskan diperlakukan sebagai tidak ditemukan agar angka tidak bias.
 
 | No | Profil | Nama pada keluaran model | Skor | Kandidat seri | Keputusan | `tkpi_food_id` dipilih | Alasan |
 |---|---|---|---|---|---|---|---|
-| 1 | `[ISI]` | `[ISI]` | `[ISI]` | `[ISI]` | `[ISI]` | `[ISI]` | `[ISI]` |
-| 2 | `[ISI]` | `[ISI]` | `[ISI]` | `[ISI]` | `[ISI]` | `[ISI]` | `[ISI]` |
-| 3 | `[ISI]` | `[ISI]` | `[ISI]` | `[ISI]` | `[ISI]` | `[ISI]` | `[ISI]` |
-| 4 | `[ISI]` | `[ISI]` | `[ISI]` | `[ISI]` | `[ISI]` | `[ISI]` | `[ISI]` |
-| 5 | `[ISI]` | `[ISI]` | `[ISI]` | `[ISI]` | `[ISI]` | `[ISI]` | `[ISI]` |
-| 6 | `[ISI]` | `[ISI]` | `[ISI]` | `[ISI]` | `[ISI]` | `[ISI]` | `[ISI]` |
-| 7 | `[ISI]` | `[ISI]` | `[ISI]` | `[ISI]` | `[ISI]` | `[ISI]` | `[ISI]` |
-| 8 | `[ISI]` | `[ISI]` | `[ISI]` | `[ISI]` | `[ISI]` | `[ISI]` | `[ISI]` |
-| 9 | `[ISI]` | `[ISI]` | `[ISI]` | `[ISI]` | `[ISI]` | `[ISI]` | `[ISI]` |
-| 10 | `[ISI]` | `[ISI]` | `[ISI]` | `[ISI]` | `[ISI]` | `[ISI]` | `[ISI]` |
+| 1 | P01 (Bab 3) | Dada ayam fillet | 1,00 | Ayam, daging, bagian dada, bakar; goreng; rebus | diterima | 11525 (`FP0120`) | Nama TKPI tidak membedakan bentuk potongan `fillet`; ketiga entri memuat token `dada` dan `ayam` |
+| 2 | P03 (Bab 3) | Dada ayam | 1,00 | Ayam, daging, bagian dada, bakar; goreng; rebus | ditolak | - | Kueri tidak menyebut cara pengolahan; ketiga entri memuat token `dada` dan `ayam` |
+| 3 | P05 (Bab 3) | Telur ayam rebus | 1,00 | Telur ayam ras, rebus; Telur ayam kampung, rebus | diterima | 11572 (`HP0022`) | Dua entri sama-sama `rebus`; kueri tidak menyebut ras atau kampung |
 
-Jumlah baris ditambah bila keputusan manual lebih dari sepuluh. Baris kosong
-tidak dihapus; beri tanda "-" bila tidak terpakai.
+Catatan: pada 60 eksekusi final Bab 5, tercatat 30 butir pada Kondisi 1 dan
+36 butir pada Kondisi 2 berstatus verifikasi manual (antara lain `Tempe goreng`,
+`Telur ayam`, `Dada ayam`, `Telur ayam rebus`, `Daging ayam goreng`) yang
+kolom `keputusan_manual`-nya masih kosong pada `items.csv`, sehingga seluruhnya
+diperlakukan tidak masuk ke MAPE utama maupun MAPE sensitivitas sesuai aturan.

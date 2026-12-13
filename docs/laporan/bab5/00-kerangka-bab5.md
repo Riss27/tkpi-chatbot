@@ -38,11 +38,11 @@ komponen sistem dapat dipisahkan.
 | 5.6 | Hasil hitung ulang energi Prototipe 1 | 5.2.3 | Terisi | `rekap-hitung-ulang-tkpi-20261213-001008.json` |
 | 5.7 | Pengujian black-box menyeluruh Prototipe 2 | 5.3.2 | Terisi; dua baris belum ada bukti | Log `testdox-20261213-1b33d45.txt` |
 | 5.8 | Protokol 60 eksekusi tiga kondisi | 5.4.1 | Terisi | Rancangan pengujian |
-| 5.9 | Keberadaan pangan pada basis data | 5.4.2 | `[BELUM ADA DATA]` | Ekspor hasil 60 eksekusi |
-| 5.10 | Deviasi energi terhadap TKPI | 5.4.3 | `[BELUM ADA DATA]` | Ekspor hasil 60 eksekusi |
-| 5.11 | Rekapitulasi CCR tiga kondisi | 5.4.4 | `[BELUM ADA DATA]` | Ekspor hasil 60 eksekusi |
-| 5.12 | Statistik percobaan ulang dan kepatuhan sistem usulan | 5.4.4 | `[BELUM ADA DATA]` | Ekspor hasil 60 eksekusi |
-| 5.13 | Analisis dampak setiap komponen sistem | 5.5.1 | `[BELUM ADA DATA]` | Turunan Tabel 5.9-5.12 |
+| 5.9 | Keberadaan pangan pada basis data | 5.4.2 | Terisi | `storage/app/fase4/hasil-final/ringkasan.json`, `runs.csv`, `items.csv` |
+| 5.10 | Deviasi energi terhadap TKPI | 5.4.3 | Terisi | `storage/app/fase4/hasil-final/items.csv`, `runs.csv` |
+| 5.11 | Rekapitulasi CCR tiga kondisi | 5.4.4 | Terisi | `storage/app/fase4/hasil-final/ringkasan.json`, `runs.csv` |
+| 5.12 | Statistik percobaan ulang dan kepatuhan sistem usulan | 5.4.4 | Terisi | `storage/app/fase4/hasil-final/runs.csv` |
+| 5.13 | Analisis dampak setiap komponen sistem | 5.5.1 | Terisi | Turunan Tabel 5.9-5.12 |
 
 ## Indeks gambar
 

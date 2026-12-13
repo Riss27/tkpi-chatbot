@@ -17,9 +17,9 @@ diedit, nomor halaman akan bergeser; gunakan kolom "Letak" sebagai acuan utama.
 - 4 revisi Bab 3: menambahkan nama algoritma pencocokan nama, memetakan ambang
   0,92 dan 0,75 ke nilai yang mungkin, serta menjelaskan mengapa 81,03% tidak
   dapat direproduksi sepenuhnya secara otomatis.
-- 1 klaim naskah belum terpenuhi: lencana kepatuhan pada kartu menu masih
-  menampilkan status "belum tervalidasi". Tiga klaim lain sudah didukung kode
-  dan uji pada commit `1b33d45`.
+- Seluruh 4 klaim naskah yang sempat tertunda pada Fase 3 kini telah terpenuhi
+  (P-04 diselesaikan pada commit `0083b51`). Tiga klaim lain sudah didukung kode
+  dan uji sejak commit `1b33d45`.
 
 ## Daftar revisi
 
@@ -52,13 +52,13 @@ belum. Status diperiksa pada commit `1b33d45`, 13 Desember 2026.
 | P-01 | 4-19 | Tabel 4.21 COMP-01 | `ChatPage` menyajikan daftar sesi riwayat | Terpenuhi | `ChatController::index` dan `tests/Feature/ChatSessionTest.php` (9 uji lulus) |
 | P-02 | 4-19 | Tabel 4.21 COMP-07 | `MenuValidationService` memvalidasi ID, menjalankan auto-retry, menghitung ulang energi | Terpenuhi | `app/Services/MenuValidationService.php`, `tests/Feature/MenuValidationServiceTest.php` (11 uji lulus) |
 | P-03 | 4-17 sampai 4-18 | 4.5.3 dan Tabel 4.20 | Auto-retry 2 kali untuk ID tidak valid dan 1 kali untuk CCR < 90% | Terpenuhi | `ChatController::store` dengan `MAX_ATTEMPTS = 4`; uji BB2-06 dan BB2-07 |
-| P-04 | 4-19 | Tabel 4.21 COMP-08 | Lencana kepatuhan dan selisih energi tampil di kartu menu | Belum terpenuhi | `MenuCard` masih mengirim `tentative = true` sehingga lencana selalu "Belum tervalidasi"; perbaikan antarmuka belum dilakukan |
+| P-04 | 4-19 | Tabel 4.21 COMP-08 | Lencana kepatuhan dan selisih energi tampil di kartu menu | Terpenuhi (commit `0083b51`) | `MenuCard.jsx` dan `ComplianceBadge.jsx` menampilkan lencana `Sesuai target` / `Di luar toleransi ±10%` berdasarkan `is_compliant` serta catatan hitung ulang TKPI |
 
 ## Keputusan metodologis
 
 | Kode | Pertanyaan | Keputusan | Status |
 |---|---|---|---|
-| K-01 | Algoritma skor kemiripan nama untuk Kondisi 1 dan 2 | **Varian D**: cakupan token dengan kata olahan dipertahankan. Skor = jumlah token unik nama model yang muncul pada nama kandidat dibagi jumlah token unik nama model. Kata penghubung yang dibuang hanya `dan`, `dengan`, `serta`, `atau`, `untuk`, dan `buah`; kata olahan seperti `rebus`, `kukus`, `goreng`, `segar`, dan `mentah` tetap dipakai. Sinonim diterapkan hanya pada nama keluaran model | Selesai. Hash per komponen: `config/pencocokan.php` `74d114f`, `FoodNameMatcher` `a67caaf`, data 58 butir `7bc3ac9`, tes dan docs `1b33d45`. Tag pembekuan belum dibuat dan dipasang pada Gate E: `[HASH TAG FINAL]` |
+| K-01 | Algoritma skor kemiripan nama untuk Kondisi 1 dan 2 | **Varian D**: cakupan token dengan kata olahan dipertahankan. Skor = jumlah token unik nama model yang muncul pada nama kandidat dibagi jumlah token unik nama model. Kata penghubung yang dibuang hanya `dan`, `dengan`, `serta`, `atau`, `untuk`, dan `buah`; kata olahan seperti `rebus`, `kukus`, `goreng`, `segar`, dan `mentah` tetap dipakai. Sinonim diterapkan hanya pada nama keluaran model | Selesai. Hash per komponen: `config/pencocokan.php` `74d114f`, `FoodNameMatcher` `a67caaf`, data 58 butir `7bc3ac9`, tes dan docs `1b33d45`. Tag pembekuan: `freeze-uji-p2` (`f9d22a3`) |
 | K-02 | Perlakuan kegagalan struktur (waktu makan kurang, item kurang dari dua) | Perlakukan seperti ID tidak valid: retry maksimal dua kali, lalu tolak | Selesai, sesuai `MenuValidationService` |
 | K-03 | Klaim alokasi energi waktu makan pada 4.4.1 | Ubah naskah seperti R-05; `system_instruction` tidak diubah | Selesai |
 | K-04 | Butir berstatus verifikasi manual pada MAPE | MAPE utama hanya memakai butir yang cocok otomatis. Cakupan pelaporan dipisah pada Tabel 5.9. MAPE sensitivitas dihitung terpisah dengan butir verifikasi manual yang sudah diputuskan per butir | Diputuskan 2026-12-13, sebelum hasil 60 eksekusi dilihat |
@@ -124,7 +124,7 @@ Keterangan pengisian:
 4. Jangan menyesuaikan daftar kata atau sinonim agar angka cocok dengan naskah.
    Hash per komponen: `config/pencocokan.php` `74d114f`, `FoodNameMatcher`
    `a67caaf`, data 58 butir `7bc3ac9`, tes dan docs `1b33d45`. Tag pembekuan
-   belum dibuat; dipasang pada Gate E sebagai `[HASH TAG FINAL]`.
+   dipasang pada Gate E sebagai `freeze-uji-p2` (`f9d22a3`).
 
 ## Catatan implementasi yang belum tercatat
 
@@ -158,3 +158,4 @@ Temuan ini bukan kesalahan kode. Catat di Bab 5 bila diperlukan.
 | T-05 | Tabel 4.19 memuat `items` kosong pada siang dan malam | Lihat R-11 |
 | T-06 | Judul Tabel 3.4 tertulis "Hasil Uji Pendahulian Gemini pada Lima Profil" | Salah ketik; seharusnya "Pendahuluan" |
 | T-07 | Subbab 3.2.3 melaporkan 81,03% tanpa menyebut algoritma pencocokan | Lihat B3-01 sampai B3-03 |
+| T-08 | TDEE P01 pada Lampiran B tertulis 2.491,62; hasil `round(1.607,50 × 1,55, 2)` adalah 2.491,63 | Selisih 0,01; dicatat pada `catatan-implementasi.md` dan Subbab 5.5.2 butir j |

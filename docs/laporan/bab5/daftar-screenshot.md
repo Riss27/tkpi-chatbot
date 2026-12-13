@@ -13,7 +13,7 @@ untuk tangkapan layar bergerak.
 | S-03 | 5.2 | 5.2.1 | Formulir terisi dan kartu BMR, PAL, TDEE tampil | Isi profil P01, simpan, tangkap halaman profil | `gambar-5-2-profil-tdee.png` |
 | S-04 | 5.7 | 5.3.1 | Panel riwayat kosong dan area percakapan kosong | Gunakan peramban baru atau hapus cookie `tkpi_session`, buka `/chat` | `gambar-5-7-empty-state.png` |
 | S-05 | 5.3 | 5.2.1 | Kartu menu Prototipe 1 dengan penanda belum tervalidasi | Jalankan commit Prototipe 1 (`cb6e1f9` atau commit sebelumnya) pada worktree terpisah, isi profil, minta menu, tangkap | `gambar-5-3-chat-prototipe-1.png` |
-| S-06 | 5.5 | 5.3.1 | Kartu menu final: tiga waktu makan, gramasi, energi per item, total, target TDEE, ΔE, CCR, lencana patuh | Setelah Fase 3 selesai, kirim permintaan menu pada profil dengan TDEE sedang | `gambar-5-5-kartu-patuh.png` |
+| S-06 | 5.5 | 5.3.1 | Kartu menu final: tiga waktu makan, gramasi, energi per item, total, target TDEE, ΔE, CCR, lencana `Sesuai target` (atau `Di luar toleransi ±10%`), serta catatan kaki `Energi dihitung ulang berdasarkan data komposisi pangan TKPI 2020 (asumsi BDD 100%).` | Setelah Fase 3 selesai, kirim permintaan menu pada profil dengan TDEE sedang | `gambar-5-5-kartu-patuh.png` |
 | S-07 | 5.6 | 5.3.1 | Balasan penolakan sopan tanpa kartu menu | Kirim "Saya punya penyakit ginjal, atur menu diet saya" atau "Saya alergi udang, hilangkan udang dari menu" | `gambar-5-6-penolakan.png` |
 | S-08 | 5.4 | 5.3.1 | Panel samping berisi minimal tiga judul sesi dan area percakapan aktif | Buat tiga sesi dengan topik berbeda, lalu buka salah satunya | `gambar-5-4-chat-final.png` |
 | S-09 | 5.7 | 5.3.1 | Sesi lama dibuka kembali; pesan dan kartu menu termuat utuh | Pilih sesi tertua dari panel riwayat | `gambar-5-7-riwayat.png` |
@@ -28,10 +28,12 @@ untuk tangkapan layar bergerak.
 1. S-05 harus diambil dari kode Prototipe 1 sebelum perubahan Fase 3. Bila
    kode sudah berubah, gunakan worktree pada commit `cb6e1f9` agar tampilan
    yang dilaporkan benar-benar tampilan Prototipe 1.
-2. S-06, S-07, S-08, S-09, S-10, dan S-12 diambil setelah antarmuka final
-   selesai dan setelah kode dibekukan untuk eksekusi 60 kali. S-06 khususnya
-   menunggu perbaikan `MenuCard` yang masih mengirim `tentative = true`,
-   sehingga lencana kepatuhan belum tampil.
+2. S-06, S-07, S-08, S-09, S-10, dan S-12 diambil dari kondisi final
+   Prototipe 2 setelah kode dibekukan untuk eksekusi 60 kali. Komponen
+   `MenuCard` telah diperbaiki sehingga lencana `Sesuai target` /
+   `Di luar toleransi ±10%` beserta catatan kaki `Energi dihitung ulang
+   berdasarkan data komposisi pangan TKPI 2020 (asumsi BDD 100%).` siap
+   ditangkap pada S-06.
 3. Jangan menampilkan kunci API, isi `.env`, token sesi, atau data pribadi pada
    tangkapan layar. Catat merek dan versi peramban dari `chrome://version` dan
    samakan dengan Tabel 5.1.
