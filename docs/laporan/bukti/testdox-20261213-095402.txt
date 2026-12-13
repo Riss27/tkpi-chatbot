@@ -1,0 +1,88 @@
+﻿PHPUnit 12.5.48 by Sebastian Bergmann and contributors.
+
+Runtime:       PHP 8.3.24
+Configuration: D:\01_Dokumen\Kuliah\UNPAS\TUGAS AKHIR\Revisian TA Terbaru\tkpi-chatbot\phpunit.xml
+
+Time: 00:02.341, Memory: 64.00 MB
+
+[4mChat (Tests\Feature\Chat)[0m
+[32m Γ£ö [0mForeign key benar benar aktif pada koneksi tes
+[32m Γ£ö [0mTanpa profil diarahkan ke halaman profil
+[32m Γ£ö [0mEnergi dihitung ulang dari tkpi dan ccr disimpan
+[32m Γ£ö [0mKartu menu dibaca dari props inertia
+[32m Γ£ö [0mResponse type explanation tidak membuat kartu menu
+[32m Γ£ö [0mId fiktif diretry dengan umpan balik lalu ditolak
+[32m Γ£ö [0mUmpan balik koreksi memuat id yang salah
+[32m Γ£ö [0mId di luar kandidat ditolak dan diretry
+[32m Γ£ö [0mWaktu makan kurang dari dua bahan memicu retry
+[32m Γ£ö [0mCcr di bawah ambang diretry dengan umpan balik kuantitatif
+[32m Γ£ö [0mCcr tetap di luar toleransi tetap disimpan dengan penanda
+[32m Γ£ö [0mBatas percobaan gemini tidak melebihi empat panggilan
+[32m Γ£ö [0mGemini gagal tidak menyimpan balasan palsu
+[32m Γ£ö [0mJudul sesi diambil dari pesan pertama
+[32m Γ£ö [0mPesan kosong ditolak validasi
+
+[4mChat Session (Tests\Feature\ChatSession)[0m
+[32m Γ£ö [0mTanpa riwayat menampilkan keadaan kosong
+[32m Γ£ö [0mDaftar sesi hanya milik token aktif
+[32m Γ£ö [0mSesi milik pengunjung lain ditolak
+[32m Γ£ö [0mSesi yang tidak ada menghasilkan 404
+[32m Γ£ö [0mMembuka sesi riwayat memuat pesan dan kartu menu
+[32m Γ£ö [0mPercakapan baru tidak mewarisi pesan sesi lama
+[32m Γ£ö [0mPesan baru masuk ke sesi yang dipilih
+[32m Γ£ö [0mKirim pesan pertama membuat sesi bernama pesan itu
+[32m Γ£ö [0mSesi berisi teks saja dirender tanpa kartu menu
+
+[4mGemini Service (Tests\Feature\GeminiService)[0m
+[32m Γ£ö [0mPayload memakai parameter persis tabel 4 16
+[32m Γ£ö [0mRiwayat dipetakan ke peran model dan pesan terbaru memuat tdee dan konteks
+[32m Γ£ö [0mRespons sah dikembalikan sebagai array
+[32m Γ£ö [0mRespons http gagal melempar gemini exception
+[32m Γ£ö [0mKoneksi timeout melempar gemini exception
+[32m Γ£ö [0mTeks bukan json melempar gemini exception
+[32m Γ£ö [0mJson tanpa kunci wajib melempar gemini exception
+[32m Γ£ö [0mKunci api kosong tidak memanggil api
+
+[4mMenu Validation Service (Tests\Feature\MenuValidationService)[0m
+[32m Γ£ö [0mStruktur lengkap dengan id kandidat dinyatakan valid
+[32m Γ£ö [0mId yang tidak ada di database terdeteksi
+[32m Γ£ö [0mId yang ada di tkpi tetapi bukan kandidat terdeteksi
+[32m Γ£ö [0mWaktu makan hilang terdeteksi
+[32m Γ£ö [0mWaktu makan kurang dari dua bahan terdeteksi
+[32m Γ£ö [0mPorsi nol atau negatif terdeteksi
+[32m Γ£ö [0mHitung ulang memakai energi tkpi dan mengabaikan klaim model
+[32m Γ£ö [0mCcr dan selisih dihitung sesuai rumus
+[32m Γ£ö [0mAmbang patuh tepat sembilan puluh persen
+[32m Γ£ö [0mUmpan balik id memuat daftar id yang salah
+[32m Γ£ö [0mUmpan balik ccr memuat angka kuantitatif
+
+[4mProfile (Tests\Feature\Profile)[0m
+[32m Γ£ö [0mHalaman profil dapat dibuka
+[32m Γ£ö [0mProfil tersimpan dengan bmr dan tdee benar
+[32m Γ£ö [0mSimpan ulang tidak menggandakan profil
+[32m Γ£ö [0mBatas usia ditolak dan diterima
+[32m Γ£ö [0mBatas berat dan tinggi ditolak
+[32m Γ£ö [0mNilai enum di luar pilihan ditolak
+[32m Γ£ö [0mProfil terpisah per token sesi
+
+[4mPrototype Black Box (Tests\Feature\PrototypeBlackBox)[0m
+[32m Γ£ö [0mAlur profil sampai kartu menu tersambung
+[32m Γ£ö [0mRiwayat dikirim maksimal delapan pesan sebelum pesan baru
+
+[4mRag Service (Tests\Feature\RagService)[0m
+[32m Γ£ö [0mJumlah kandidat selalu dalam rentang 50 sampai 80
+[32m Γ£ö [0mBatas energi ditentukan nilai tdee di titik batas
+[32m Γ£ö [0mKarbohidrat patuh batas energi pada kelas tdee rendah
+[32m Γ£ö [0mKelompok lain tidak dibatasi energi
+[32m Γ£ö [0mPangan tanpa energi tidak pernah menjadi kandidat
+[32m Γ£ö [0mKonteks memuat id nama dan energi per 100 gram
+
+[4mTdee Service (Tests\Unit\TdeeService)[0m
+[32m Γ£ö [0mPria moderate sesuai contoh bab 4
+[32m Γ£ö [0mWanita memakai konstanta minus 161
+[32m Γ£ö [0mSeluruh faktor pal sesuai tabel 4 4
+[32m Γ£ö [0mTdee adalah bmr kali pal tanpa defisit atau surplus
+[32m Γ£ö [0mNilai dibulatkan dua desimal
+
+[30;42mOK (63 tests, 264 assertions)[0m
+{"tool":"phpunit","result":"passed","tests":63,"passed":63,"assertions":264,"duration_ms":2342}

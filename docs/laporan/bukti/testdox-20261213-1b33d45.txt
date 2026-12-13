@@ -1,0 +1,98 @@
+﻿PHPUnit 12.5.48 by Sebastian Bergmann and contributors.
+
+Runtime:       PHP 8.3.24
+Configuration: D:\01_Dokumen\Kuliah\UNPAS\TUGAS AKHIR\Revisian TA Terbaru\tkpi-chatbot\phpunit.xml
+
+Time: 00:02.513, Memory: 64.00 MB
+
+Chat (Tests\Feature\Chat)
+ ✔ Foreign key benar benar aktif pada koneksi tes
+ ✔ Tanpa profil diarahkan ke halaman profil
+ ✔ Energi dihitung ulang dari tkpi dan ccr disimpan
+ ✔ Kartu menu dibaca dari props inertia
+ ✔ Response type explanation tidak membuat kartu menu
+ ✔ Id fiktif diretry dengan umpan balik lalu ditolak
+ ✔ Umpan balik koreksi memuat id yang salah
+ ✔ Id di luar kandidat ditolak dan diretry
+ ✔ Waktu makan kurang dari dua bahan memicu retry
+ ✔ Ccr di bawah ambang diretry dengan umpan balik kuantitatif
+ ✔ Ccr tetap di luar toleransi tetap disimpan dengan penanda
+ ✔ Batas percobaan gemini tidak melebihi empat panggilan
+ ✔ Gemini gagal tidak menyimpan balasan palsu
+ ✔ Judul sesi diambil dari pesan pertama
+ ✔ Pesan kosong ditolak validasi
+
+Chat Session (Tests\Feature\ChatSession)
+ ✔ Tanpa riwayat menampilkan keadaan kosong
+ ✔ Daftar sesi hanya milik token aktif
+ ✔ Sesi milik pengunjung lain ditolak
+ ✔ Sesi yang tidak ada menghasilkan 404
+ ✔ Membuka sesi riwayat memuat pesan dan kartu menu
+ ✔ Percakapan baru tidak mewarisi pesan sesi lama
+ ✔ Pesan baru masuk ke sesi yang dipilih
+ ✔ Kirim pesan pertama membuat sesi bernama pesan itu
+ ✔ Sesi berisi teks saja dirender tanpa kartu menu
+
+Food Name Matcher (Tests\Feature\FoodNameMatcher)
+ ✔ Nama identik setelah penyeragaman dinyatakan cocok
+ ✔ Sinonim diterapkan sekali saja
+ ✔ Kata olahan dipertahankan saat mencocokkan
+ ✔ Beberapa kandidat sama kuat menghasilkan verifikasi manual
+ ✔ Preferensi bentuk segar dipakai saat skor penuh
+ ✔ Pangan komposit tanpa entri tunggal tidak ditemukan
+ ✔ Kata tidak dikenal di bawah ambang kemungkinan
+ ✔ Tabel b2 menghasilkan keberadaan pangan 74 persen
+
+Gemini Service (Tests\Feature\GeminiService)
+ ✔ Payload memakai parameter persis tabel 4 16
+ ✔ Riwayat dipetakan ke peran model dan pesan terbaru memuat tdee dan konteks
+ ✔ Respons sah dikembalikan sebagai array
+ ✔ Respons http gagal melempar gemini exception
+ ✔ Koneksi timeout melempar gemini exception
+ ✔ Teks bukan json melempar gemini exception
+ ✔ Json tanpa kunci wajib melempar gemini exception
+ ✔ Kunci api kosong tidak memanggil api
+
+Menu Validation Service (Tests\Feature\MenuValidationService)
+ ✔ Struktur lengkap dengan id kandidat dinyatakan valid
+ ✔ Id yang tidak ada di database terdeteksi
+ ✔ Id yang ada di tkpi tetapi bukan kandidat terdeteksi
+ ✔ Waktu makan hilang terdeteksi
+ ✔ Waktu makan kurang dari dua bahan terdeteksi
+ ✔ Porsi nol atau negatif terdeteksi
+ ✔ Hitung ulang memakai energi tkpi dan mengabaikan klaim model
+ ✔ Ccr dan selisih dihitung sesuai rumus
+ ✔ Ambang patuh tepat sembilan puluh persen
+ ✔ Umpan balik id memuat daftar id yang salah
+ ✔ Umpan balik ccr memuat angka kuantitatif
+
+Profile (Tests\Feature\Profile)
+ ✔ Halaman profil dapat dibuka
+ ✔ Profil tersimpan dengan bmr dan tdee benar
+ ✔ Simpan ulang tidak menggandakan profil
+ ✔ Batas usia ditolak dan diterima
+ ✔ Batas berat dan tinggi ditolak
+ ✔ Nilai enum di luar pilihan ditolak
+ ✔ Profil terpisah per token sesi
+
+Prototype Black Box (Tests\Feature\PrototypeBlackBox)
+ ✔ Alur profil sampai kartu menu tersambung
+ ✔ Riwayat dikirim maksimal delapan pesan sebelum pesan baru
+
+Rag Service (Tests\Feature\RagService)
+ ✔ Jumlah kandidat selalu dalam rentang 50 sampai 80
+ ✔ Batas energi ditentukan nilai tdee di titik batas
+ ✔ Karbohidrat patuh batas energi pada kelas tdee rendah
+ ✔ Kelompok lain tidak dibatasi energi
+ ✔ Pangan tanpa energi tidak pernah menjadi kandidat
+ ✔ Konteks memuat id nama dan energi per 100 gram
+
+Tdee Service (Tests\Unit\TdeeService)
+ ✔ Pria moderate sesuai contoh bab 4
+ ✔ Wanita memakai konstanta minus 161
+ ✔ Seluruh faktor pal sesuai tabel 4 4
+ ✔ Tdee adalah bmr kali pal tanpa defisit atau surplus
+ ✔ Nilai dibulatkan dua desimal
+
+OK (71 tests, 283 assertions)
+{"tool":"phpunit","result":"passed","tests":71,"passed":71,"assertions":283,"duration_ms":2515}
