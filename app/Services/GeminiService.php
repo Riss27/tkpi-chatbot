@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Exceptions\GeminiException;
+use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 
@@ -45,10 +46,19 @@ class GeminiService
      */
     private ?string $lastRawResponse = null;
 
+    /** Menandai apakah pemanggilan parseLooseJson() terakhir perlu membersihkan format mentah. */
+    private bool $lastJsonRescued = false;
+
     /** Respons mentah dari pemanggilan terakhir; null bila belum ada. */
     public function lastRawResponse(): ?string
     {
         return $this->lastRawResponse;
+    }
+
+    /** Apakah JSON terakhir diselamatkan setelah pembersihan pagar/teks luar. */
+    public function lastJsonRescued(): bool
+    {
+        return $this->lastJsonRescued;
     }
 
     /**
@@ -91,13 +101,28 @@ class GeminiService
     }
 
     /**
+     * Kirim payload tanpa responseSchema/responseMimeType (dipakai untuk
+     * Kondisi 1 dan 2 pengujian Bab 5).
+     *
+     * @param  array<string, mixed>  $payload
+     *
+     * @throws GeminiException
+     */
+    public function sendWithoutSchema(string $url, array $payload): Response
+    {
+        return $this->send($url, $payload);
+    }
+
+    /**
      * Kirim payload ke Gemini dan petakan kegagalan ke GeminiException
      * bertipe. Status HTTP asli disimpan pada exception agar perintah
      * pengujian dapat membedakan 429, 5xx, timeout, dan koneksi putus.
      *
      * @param  array<string, mixed>  $payload
+     *
+     * @throws GeminiException
      */
-    private function send(string $url, array $payload): \Illuminate\Http\Client\Response
+    private function send(string $url, array $payload): Response
     {
         $apiKey = config('services.gemini.key');
         if (blank($apiKey)) {
@@ -192,21 +217,43 @@ class GeminiService
      * pengujian dan tidak ditafsirkan di sini.
      *
      * @return array<string, mixed>
+     *
+     * @throws GeminiException
      */
-    private function parseLooseJson(?string $text): array
+    public function parseLooseJson(?string $text): array
     {
-        $clean = trim((string) $text);
-        $clean = preg_replace('/^```(?:json)?\s*|\s*```$/', '', $clean);
+        $this->lastJsonRescued = false;
+        $raw = (string) $text;
+        $trimmed = trim($raw);
 
-        $decoded = json_decode((string) $clean, true);
-
-        if (! is_array($decoded) || ! isset($decoded['meals']) || ! is_array($decoded['meals'])) {
-            Log::error('Gemini: keluaran Kondisi 1/2 tidak sesuai bentuk.', ['raw' => $text]);
-
-            throw GeminiException::invalidJson('meals tidak ditemukan');
+        $decoded = json_decode($trimmed, true);
+        if (is_array($decoded) && isset($decoded['meals']) && is_array($decoded['meals'])) {
+            return $decoded;
         }
 
-        return $decoded;
+        // Coba bersihkan pagar markdown dan/atau ambil blok objek JSON terluar.
+        $cleaned = preg_replace('/^```(?:json)?\s*|\s*```$/i', '', $trimmed) ?? $trimmed;
+        $cleaned = trim($cleaned);
+
+        $decodedCleaned = json_decode($cleaned, true);
+        if (! is_array($decodedCleaned)) {
+            $firstBrace = strpos($cleaned, '{');
+            $lastBrace = strrpos($cleaned, '}');
+            if ($firstBrace !== false && $lastBrace !== false && $lastBrace > $firstBrace) {
+                $candidateJson = substr($cleaned, $firstBrace, $lastBrace - $firstBrace + 1);
+                $decodedCleaned = json_decode($candidateJson, true);
+            }
+        }
+
+        if (is_array($decodedCleaned) && isset($decodedCleaned['meals']) && is_array($decodedCleaned['meals'])) {
+            $this->lastJsonRescued = true;
+
+            return $decodedCleaned;
+        }
+
+        Log::error('Gemini: keluaran Kondisi 1/2 tidak sesuai bentuk.', ['raw' => $text]);
+
+        throw GeminiException::invalidJson('meals tidak ditemukan');
     }
 
     /**
@@ -318,6 +365,8 @@ TEXT;
      * Prototipe 1 — itu bagian MenuValidationService di Prototipe 2.
      *
      * @return array{response_type: string, assistant_message: string, meals: array<int, mixed>}
+     *
+     * @throws GeminiException
      */
     private function parseResponse(?string $text): array
     {

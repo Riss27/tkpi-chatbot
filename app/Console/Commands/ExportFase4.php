@@ -3,534 +3,746 @@
 namespace App\Console\Commands;
 
 use App\Exceptions\GeminiException;
-use App\Models\ChatMessage;
-use App\Models\ChatSession;
-use App\Models\MealRecommendation;
-use App\Models\UserProfile;
 use App\Models\TkpiFood;
+use App\Services\FoodNameMatcher;
 use App\Services\GeminiService;
 use App\Services\MenuValidationService;
 use App\Services\RagService;
+use App\Services\TdeeService;
 use Illuminate\Console\Command;
-use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Http;
-use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Str;
-use Exception;
+use Illuminate\Support\Collection;
 
-/**
- * Command Ekspor Hasil 60 Eksekusi (Fase 4 / Bab 5).
- *
- * Iterasi: 20 profil × 3 kondisi = 60 run.
- * Setiap run menyimpan satu `meal_recommendation` dan export CSV/JSON.
- * Resumable: lewati run_id yang file responsnya sudah ada.
- * Jeda ±4 detik antar panggilan Gemini, backoff 429.
- *
- * Kontrak Ekspor Hasil Fase 4 (sudah direvisi sesi laporan, usulan 1,3,4,5 disetujui):
- *
- * runs.csv: satu baris per eksekusi (60 baris)
- * | Kolom | Tipe | Keterangan |
- * |---|---|---|
- * | `run_id` | teks | `C1-P01` sampai `C3-P20` |
- * | `kondisi` | 1/2/3 | 1 = Gemini biasa (tanpa TDEE, tanpa TKPI), 2 = Gemini dengan target TDEE, 3 = sistem usulkan (dengan TKPI/RAG) |
- * | `profile_id` | teks | `P01` sampai `P20` |
- * | `started_at` | tanggal/jam | timestamp mulai eksekusi |
- * | `duration_ms` | integer | lama eksekusi dalam milidetik |
- * | `status` | teks | hasil akhir run: `sukses`, `ditolak`, `retry_id`, `json_invalid`, dst. |
- * | `retry_count` | integer | total retry (id + ccr) dalam satu eksekusi |
- * | `initial_ccr_percent` | desimal 5,2 | CCR percobaan pertama sebelum retry gramasi |
- * | `ccr_akhir` | desimal 5,2 | CCR akhir setelah semua retry |
- * | `error_type` | teks | teknis: `config`, `jaringan`, `timeout`, `http_429`, `http_4xx`, `http_5xx`, `json_invalid`. Hanya jenis kegagalan teknis, bukan hasil validasi. |
- * | `n_butir_terpetakan` | integer | jumlah butir pangan yang berhasil dipetakan dari total kandidat |
- *
- * items.csv: satu baris per butir pangan (panjang)
- * | Kolom | Tipe | Keterangan |
- * |---|---|---|
- * | `run_id` | teks | identik runs.csv |
- * | `urutan` | integer | urutan butir dalam run (1, 2, 3, ...) |
- * | `meal_time` | enum | `pagi`, `siang`, `malam` |
- * | `portion_gram` | number > 0 | berat porsi dalam gram |
- * | `energi_klaim_model` | number | klaim model (estimated_energy_kcal); untuk C1/C2 berisi nilai dari prompt, C3 dari tkpi_foods |
- * | `nama_model` | string (opsional) | nama bahan (wajib ada di C1/C2 sesuai prompt, boleh kosong C3) |
- * | `sumber_pemetaan` | string | deskripsi pemetaan (misal: "ditempatkan dari daftar kandidat TKPI") |
- * | `tkpi_food_id` | integer (opsional) | ID numerik tkpi_foods.id; untuk C3 wajib, C1/C2 boleh kosong |
- * | `tkpi_code` | string (opsional) | kode TKPI seperti AP0001; tidak pernah dikirim ke Gemini |
- * | `energi_tkpi_100g` | number | energi per 100g dari basis data TKPI |
- * | `skor_kemiripan` | number (opsional) | skor kemiripan token (hanya C1/C2); dihitung sebagai persentase token kueri yang muncul di nama kandidat |
- * | `status_pencocokan` | string | `cocok`, `tidak ditemukan`, `verifikasi_manual`, atau `kemungkinan_cocok` |
- * | `keputusan_manual` | string (opsional) | untuk butir seri: catatan manual dari docs/verifikasi-manual-kandidat.md; kosong jika tidak ada |
- *
- * runs.json: struktur lengkap per run (arsip dan penelusuran)
- *
- * responses/<run_id>.json: keluaran mentah Gemini per eksekusi, apa adanya
- * - Hanya disimpan ke folder pilot `storage/app/bukti-pilot-fase4/`, tidak ke folder hasil final
- * - Tidak diolah ulang, hanya dikirim sebagai respons mentah
- *
- * ringkasan.json: aggregat siap salin ke tabel
- * - Meliputi: total run per kondisi, total butir terpetakan, total retry, total json_invalid, dll.
- */
 class ExportFase4 extends Command
 {
-    use \Illuminate\Queue\SerializesModels;
+    protected $signature = 'fase4:export
+        {--profil= : Kode profil tertentu, misal P06}
+        {--kondisi= : Kondisi tertentu (1, 2, atau 3)}
+        {--pilot : Jalankan pilot 9 run (P06, P13, P17 x kondisi 1, 2, 3) ke folder hasil-pilot}';
 
-    /** Jumlah profil. */
-    private const JUMLAH_PROFIL = 20;
+    protected $description = 'Ekspor hasil pengujian Fase 4 (pilot atau 20 profil x 3 kondisi) ke CSV/JSON';
 
-    /** Kondisi: 1 = Gemini biasa, 2 = Gemini + TDEE, 3 = Sistem usulkan. */
-    private const KONDISI_1 = 1;
-    private const KONDISI_2 = 2;
-    private const KONDISI_3 = 3;
-
-    /** Batas panggilan Gemini per run: 1 awal + 2 retry ID + 1 retry CCR = 4. */
-    private const MAX_ATTEMPTS = 4;
-
-    /** Minimal jeda antar panggilan Gemini (detik). */
     private const JEDA_DETIK = 4;
 
-    /** Folder sementara hasil pilot (bukan folder final). */
-    private const FOLDER_PILOT = 'bukti-pilot-fase4';
+    private const PILOT_PROFILES = ['P06', 'P13', 'P17'];
 
-    /** Prefix run_id. */
-    private const PREFIX_RUN = 'C';
+    private MenuValidationService $validationService;
 
-    /**
-     * The console command description.
-     *
-     * @var string
-     */
-    protected $signature = 'fase4:export';
-protected $description = 'Ekspor hasil 60 eksekusi Fase 4 (P01-P20 × 3 kondisi) ke CSV/JSON sesuai kontrak';
+    private GeminiService $geminiService;
 
-    /** Create a new command instance. */
-    public function __construct()
-    {
-        parent::__construct();
-    }
+    private TdeeService $tdeeService;
 
-    /**
-     * Execute the console command.
-     */
+    private RagService $ragService;
+
+    private ?FoodNameMatcher $foodNameMatcher = null;
+
     public function handle(): int
     {
-        $this->info('=== ExportFase4 dimulai ===');
-        $this->info('Iterasi: '.self::JUMLAH_PROFIL.' profil × 3 kondisi = '.(self::JUMLAH_PROFIL * 3).' run.');
-
-        // Resolve services from container
         $this->validationService = app(MenuValidationService::class);
         $this->geminiService = app(GeminiService::class);
         $this->tdeeService = app(TdeeService::class);
         $this->ragService = app(RagService::class);
-
-        // ...
-
-        // Buat folder pilot jika belum ada
-        $pilotPath = base_path('storage/app/'.self::FOLDER_PILOT);
-        if (!is_dir($pilotPath)) {
-            mkdir($pilotPath, 0775, true);
+        if (class_exists(FoodNameMatcher::class)) {
+            $this->foodNameMatcher = app(FoodNameMatcher::class);
         }
 
-        // Ambil daftar profil dari CSV Lampiran B
         $profilCsv = base_path('database/data/profil-uji-p01-p20.csv');
-        if (!file_exists($profilCsv)) {
-            $this->error('File dataset '.basename($profilCsv).' tidak ditemukan.');
-            $this->info('Pastikan berkas ada di '.dirname($profilCsv).'.');
-            return 1;
+        if (! is_file($profilCsv)) {
+            $this->error("Berkas profil tidak ditemukan: {$profilCsv}");
+
+            return self::FAILURE;
         }
 
-        $profilRows = array_map('str_getcsv', file($profilCsv));
-        array_shift($profilRows); // hapus header
+        $profiles = $this->loadProfiles($profilCsv);
+        if ($profiles === []) {
+            $this->error('Dataset profil kosong.');
 
-        // Index profil per baris: profil => [usia, jenis_kelamin, berat, tinggi, aktivitas]
-        $profilMap = [];
-        foreach ($profilRows as $row) {
-            $profilMap[$row[0]] = [
-                'usia' => (int) $row[2],
-                'jenis_kelamin' => $row[1],
-                'berat_kg' => (float) $row[3],
-                'tinggi_cm' => (float) $row[4],
-                'aktivitas' => $row[5],
-            ];
+            return self::FAILURE;
         }
 
-        // Ambil 20 user_profile IDs dari database
-        $userProfiles = UserProfile::all()->keyBy('session_token')->toArray();
-        // Map session_token ke user_profile id
-        $sessionToProfile = [];
-        foreach ($userProfiles as $up) {
-            $sessionToProfile[$up['session_token']] = $up['id'];
+        $isPilot = (bool) $this->option('pilot');
+        $selectedProfil = $this->option('profil') ? strtoupper((string) $this->option('profil')) : null;
+        $selectedKondisi = $this->option('kondisi') !== null ? (int) $this->option('kondisi') : null;
+
+        if ($selectedKondisi !== null && ! in_array($selectedKondisi, [1, 2, 3], true)) {
+            $this->error('Opsi --kondisi harus 1, 2, atau 3.');
+
+            return self::FAILURE;
         }
 
-        // --- Pilot 9 run (3 profil × 3 kondisi) ---
-        $pilotProfilKode = [
-            self::KONDISI_1 => 'P06',
-            self::KONDISI_2 => 'P13',
-            self::KONDISI_3 => 'P17',
-        ];
-        $kondisiList = array_keys($pilotProfilKode); // [1, 2, 3]
+        $targetProfiles = $this->resolveTargetProfiles($profiles, $isPilot, $selectedProfil);
+        if ($targetProfiles === []) {
+            $this->error('Profil target tidak ditemukan.');
 
-        $total = count($kondisiList) * count($pilotProfilKode); // 9 run
-        $done = 0;
-
-        foreach ($kondisiList as $kondisi) {
-            $profilKode = $pilotProfilKode[$kondisi];
-            $done++;
-
-            $this->info("Menjalankan pilot run $done/$total: {$profilKode} (Kondisi $kondisi)");
-
-            $startMicro = microtime(true);
-
-            try {
-                $this->eksekusiPilotRun($runId = sprintf('C-%s-P%02d', $kondisi, substr($profilKode, 1)), $kondisi, $profilKode, $dataProfil = $profilMap[$profilKode], $pilotPath);
-            } catch (Exception $e) {
-                $this->error("Run $runId gagal: ".$e->getMessage());
-                // Catat error tapi lanjut ke run selanjutnya
-                $this->catatRunGagalPilot($runId, $kondisi, $profilKode, $e);
-            }
-
-            // Jeda ±4 detik antar panggilan Gemini
-            usleep(self::JEDA_DETIK * 1000000);
+            return self::FAILURE;
         }
 
-        // --- Generate ringkasan pilot ---
-        $this->generateRingkasanPilot($pilotPath);
+        $targetConditions = $selectedKondisi !== null ? [$selectedKondisi] : [1, 2, 3];
 
-        $this->info('=== ExportFase4 pilot selesai ===');
-        $this->info('Total pilot run: '.$total.' run diproses: '.$done.' run.');
-        $this->info('Hasil disimpan di: storage/app/bukti-pilot-fase4/');
+        $baseDir = storage_path('app/fase4');
+        $outDir = $isPilot ? "{$baseDir}/hasil-pilot" : "{$baseDir}/hasil-final";
+        $responsesDir = "{$outDir}/responses";
 
-        return 0;
-    }
-
-    /** Eksekusi satu run pilot. */
-    private function eksekusiPilotRun(string $runId, int $kondisi, string $profilKode, array $dataProfil, string $pilotPath): void
-    {
-        // 1. Reset state service
-        $this->validationService->resetRun();
-
-        // 2. Dapatkan TDEE dari data profil
-        $tdeeKcal = $this->hitungTdee($dataProfil);
-
-        // 3. Siapkan history chat (6-10 pesan terakhir)
-        $history = $this->siapkanHistory($profilKode);
-
-        // 4. Panggil Gemini sesuai kondisi
-        $result = $this->panggilGemini($runId, $kondisi, $tdeeKcal, $history, $profilKode);
-
-        // 5. Validasi deterministik
-        $strukturValid = $this->validationService->validasiStruktur($result['meals'] ?? [], $kondisi);
-
-        if (! $strukturValid) {
-            // Auto-retry ID maksimal 2 kali
-            while ($this->validationService->canRetryIds() && $this->validationService->idRetryCount() < 2) {
-                $this->validationService->recordIdRetry();
-            }
+        if (! is_dir($responsesDir)) {
+            mkdir($responsesDir, 0775, true);
         }
 
-        // 6. Hitung CCR dan simpan
-        $compliance = $this->validationService->computeCcalAndCcalAndCcr(
-            $result['totalEnergyKcal'] ?? 0,
-            $tdeeKcal
-        );
+        /** @var Collection<int, TkpiFood> $allFoods */
+        $allFoods = TkpiFood::query()->get()->keyBy('id');
 
-        // 7. Simpan ke database meal_recommendations
-        $this->simpanKeDatabase($runId, $kondisi, $profilKode, $tdeeKcal, $result, $compliance);
+        $runsRows = [];
+        $itemsRows = [];
+        $runsDetail = [];
 
-        // 8. Simpan respons mentah ke folder pilot
-        $this->simpanResponsMentah($runId, $result, $pilotPath);
+        $totalRuns = count($targetProfiles) * count($targetConditions);
+        $index = 0;
 
-        // 9. Export CSV pilot run (ke folder pilot)
-        $this->exportCsvPilotRun($runId, $kondisi, $profilKode, $result, $compliance, $pilotPath);
-    }
+        foreach ($targetConditions as $kondisi) {
+            foreach ($targetProfiles as $profil) {
+                $index++;
+                $profileId = $profil['profile_id'];
+                $runId = sprintf('C%d-%s', $kondisi, $profileId);
+                $responseFile = "{$responsesDir}/{$runId}.json";
 
-    /** Hitung TDEE dari data profil. */
-    private function hitungTdee(array $dataProfil): float
-    {
-        $aktivitasMap = [
-            'Ringan' => 'light',
-            'Sedang' => 'moderate',
-            'Berat' => 'heavy',
-        ];
-        $aktivitas = $aktivitasMap[$dataProfil['aktivitas']] ?? 'light';
+                $tdeeCalc = $this->tdeeService->calculate(
+                    $profil['age'],
+                    $profil['gender'],
+                    $profil['weight_kg'],
+                    $profil['height_cm'],
+                    $profil['activity_level'],
+                );
 
-        $hasil = $this->tdeeService->calculate(
-            $dataProfil['usia'],
-            $dataProfil['jenis_kelamin'] === 'L' ? 'male' : 'female',
-            $dataProfil['berat_kg'],
-            $dataProfil['tinggi_cm'],
-            $aktivitas
-        );
+                // Mode resumable: jika respons mentah sudah ada, baca ulang tanpa memanggil API.
+                if (is_file($responseFile)) {
+                    $this->line("[{$index}/{$totalRuns}] Lewati panggilan API (resumable): {$runId}");
+                    $rawBody = (string) file_get_contents($responseFile);
+                    $entry = $this->evaluateFromRawBody($runId, $kondisi, $profil, $tdeeCalc, $rawBody, $allFoods, null, 0);
+                } else {
+                    $this->info("[{$index}/{$totalRuns}] Menjalankan {$runId}...");
+                    $entry = $this->executeLiveRun($runId, $kondisi, $profil, $tdeeCalc, $allFoods, $responseFile);
 
-        return (float) $hasil['tdee_kcal'];
-    }
-
-    /** Siapkan history chat dari database. */
-    private function siapkanHistory(string $profilKode): array
-    {
-        // Ambil 6-10 pesan terakhir untuk sliding window
-        $messages = ChatMessage::where('chat_session_id', '!=', null)
-            ->whereNotNull('content')
-            ->orderBy('created_at', 'desc')
-            ->take(10)
-            ->get();
-
-        $history = [];
-        // Urutkan dari terlama ke terbaru (sliding window)
-        foreach ($messages->reverse() as $msg) {
-            $history[] = [
-                'role' => $msg->role,
-                'content' => $msg->content,
-            ];
-            if (count($history) >= 8) break; // 6-10 terakhir, kita ambil 8
-        }
-
-        return $history;
-    }
-
-    /** Panggil Gemini sesuai kondisi (C1/C2 tanpa TKPI/schema, C3 dengan TKPI/schema). */
-    private function panggilGemini(string $runId, int $kondisi, float $tdeeKcal, array $history, string $profilKode): array
-    {
-        if ($kondisi === self::KONDISI_1 || $kondisi === self::KONDISI_2) {
-            // C1: tanpa TDEE; C2: dengan TDEE; keduanya tanpa TKPI dan tanpa response_schema
-            $barisTdee = $kondisi === self::KONDISI_2
-                ? number_format($tdeeKcal, 2, '.', '')
-                : '';
-
-            // Build prompt safely - avoid nested ternary issues
-            $aktivitasLabel = config('prompt-uji.label_aktivitas.' . ($dataProfil['aktivitas'] ?? 'light'));
-            $jenisKelaminLabel = config('prompt-uji.label_jenis_kelamin.' . ($profilKode === 'P06' ? 'perempuan' : 'laki-laki'));
-
-            $text = strtr(config('prompt-uji.permintaan'), [
-                ':jenis_kelamin' => $jenisKelaminLabel,
-                ':usia' => (string) ($profilKode === 'P06' ? 20 : ($profilKode === 'P13' ? 38 : 26)),
-                ':berat' => number_format((isset($dataProfil['berat_kg']) ? $dataProfil['berat_kg'] : 65), 2, '.', ''),
-                ':tinggi' => number_format((isset($dataProfil['tinggi_cm']) ? $dataProfil['tinggi_cm'] : 170), 2, '.', ''),
-                ':aktivitas' => $aktivitasLabel,
-                ':baris_tdee' => $barisTdee,
-            ]);
-
-            $payload = [
-                'systemInstruction' => [
-                    'parts' => [['text' => config('prompt-uji.system_instruksi')]],
-                ],
-                'contents' => [
-                    ['role' => 'user', 'parts' => [['text' => $text]]],
-                ],
-                'generationConfig' => [
-                    'temperature' => 0.2,
-                    'topP' => 0.95,
-                    'seed' => 42,
-                    'maxOutputTokens' => 8192,
-                    // TIDAK ada responseMimeType dan responseSchema (C1/C2 pakai instruksi prompt)
-                ],
-            ];
-
-            $url = sprintf(
-                'https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent',
-                config('services.gemini.model')
-            );
-
-            $response = $this->geminiService->sendWithoutSchema($url, $payload);
-
-            return $this->geminiService->parseLooseJson($response->json('candidates.0.content.parts.0.text'));
-        } else {
-            // C3: dengan TKPI via RAG dan response_schema
-            $candidates = $this->ragService->ambildKandidat($tdeeKcal, 50);
-            $context = $this->formatContextPilot($candidates);
-            return $this->geminiService->recommendMenu(
-                $history,
-                'Buatkan menu satu hari',
-                $tdeeKcal,
-                $context,
-                null
-            );
-        }
-    }
-
-    /** Format kandidat untuk pilot (tanpa ID numerik yang terlalu panjang di prompt). */
-    private function formatContextPilot(array $candidates): string
-    {
-        $lines = [];
-        foreach ($candidates as $c) {
-            $lines[] = sprintf('[ID:%d] %s (%s) = %.2f kkal/100g', $c['id'], $c['food_name'], $c['food_group'], $c['energy_kcal']);
-        }
-        return implode("\n", $lines);
-    }
-
-    /** Simpan ke database meal_recommendations. */
-    private function simpanKeDatabase(string $runId, int $kondisi, string $profilKode, float $tdeeKcal, array $result, array $compliance): void
-    {
-        $profileId = (int) substr($profilKode, 1); // P06 -> 6, dst.
-
-        $data = [
-            'chat_message_id' => null,
-            'user_profile_id' => $profileId,
-            'target_tdee_kcal' => number_format($tdeeKcal, 2, '.', ''),
-            'total_energy_kcal' => number_format(($result['totalEnergyKcal'] ?? 0), 2, '.', ''),
-            'energy_diff_kcal' => number_format(($result['totalEnergyKcal'] ?? 0) - $tdeeKcal, 2, '.', ''),
-            'ccr_percent' => number_format($compliance['ccr_percent'] ?? 0, 2, '.', ''),
-            'initial_ccr_percent' => number_format($this->validationService->initialCcrPercent() ?? 0, 2, '.', ''),
-            'is_compliant' => $compliance['is_compliant'] ?? false,
-            'retry_count' => $this->validationService->totalRetries(),
-        ];
-
-        MealRecommendation::create($data);
-    }
-
-    /** Simpan respons mentah ke folder pilot. */
-    private function simpanResponsMentah(string $runId, array $result, string $pilotPath): void
-    {
-        $path = "$pilotPath/responses/$runId.json";
-        $body = json_encode($result, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE);
-        file_put_contents($path, $body);
-    }
-
-    /** Export CSV pilot run (ke folder pilot, sesuai kontrak). */
-    private function exportCsvPilotRun(string $runId, int $kondisi, string $profilKode, array $result, array $compliance, string $pilotPath): void
-    {
-        // Daftar butir per run
-        $butir = [];
-        if (isset($result['meals']) && is_array($result['meals'])) {
-            $urutan = 1;
-            foreach ($result['meals'] as $meal) {
-                $mealTime = $meal['meal_time'] ?? 'pagi';
-                $mealItems = $meal['items'] ?? [];
-                foreach ($mealItems as $item) {
-                    $namaBahan = $item['nama_bahan'] ?? '';
-                    $beratGram = $item['portion_gram'] ?? 0;
-                    $energiKlaim = $item['estimated_energy_kcal'] ?? 0;
-                    $tkpiFoodId = $item['tkpi_food_id'] ?? null;
-                    $statusPencocokan = $this->cekStatusPencocokan($tkpiFoodId, $kondisi);
-
-                    $butir[] = [
-                        'run_id' => $runId,
-                        'urutan' => $urutan++,
-                        'meal_time' => $mealTime,
-                        'portion_gram' => round($beratGram, 2),
-                        'energi_klaim_model' => round($energiKlaim, 2),
-                        'nama_model' => $namaBahan,
-                        'tkpi_food_id' => $tkpiFoodId,
-                        'status_pencocokan' => $statusPencocokan,
-                        'skor_kemiripan' => null,
-                    ];
-                }
-            }
-        }
-
-        // Tulis CSV ke pilot folder
-        $csvPath = "$pilotPath/items.csv";
-        $fp = fopen($csvPath, 'w');
-        // Tulis header
-        $header = ['run_id', 'urutan', 'meal_time', 'portion_gram', 'energi_klaim_model', 'nama_model', 'tkpi_food_id', 'status_pencocokan', 'skor_kemiripan'];
-        fputcsv($fp, $header);
-        // Tulis data
-        foreach ($butir as $row) {
-            fputcsv($fp, $row);
-        }
-        fclose($fp);
-
-        // Tulis runs.csv (singleton per pilot, overwrite tiap run atau akumulasikan)
-        // Untuk pilot singkat, kita tulis hanya run ini
-        $runsCsvPath = "$pilotPath/runs.csv";
-        $status = $compliance['is_compliant'] ? 'sukses' : 'tidak_tetap';
-        $errorType = null; // akan diisi jika ada error
-        $nButir = isset($butir) ? count($butir) : 0;
-
-        $runsRow = [
-            $runId,
-            $kondisi,
-            $profilKode,
-            date('Y-m-d H:i:s'),
-            0, // duration_ms approximation will be calculated later
-            $status,
-            $this->validationService->totalRetries(),
-            $this->validationService->initialCcrPercent(),
-            $compliance['ccr_percent'] ?? 0,
-            $nButir,
-            $errorType,
-        ];
-        $fp2 = fopen($runsCsvPath, 'w');
-        $runsHeader = ['run_id', 'kondisi', 'profile_id', 'started_at', 'duration_ms', 'status', 'retry_count', 'initial_ccr_percent', 'ccr_akhir', 'n_butir_terpetakan', 'error_type'];
-        fputcsv($fp2, $runsHeader);
-        fputcsv($fp2, $runsRow);
-        fclose($fp2);
-    }
-
-    /** Cek status pencocokan butir. */
-    private function cekStatusPencocokan(?int $tkpiFoodId, int $kondisi): string
-    {
-        if ($tkpiFoodId === null) {
-            return 'tidak_ditemukan';
-        }
-        // C3: ID sudah valid di database
-        if ($kondisi === 3) {
-            return 'cocok';
-        }
-        // C1/C2: cek berdasarkan aturan matcher
-        return 'verifikasi_manual'; // placeholder - sebenarnya diitung di matcher
-    }
-
-    /** Generate ringkasan pilot. */
-    private function generateRingkasanPilot(string $pilotPath): void
-    {
-        $files = glob("$pilotPath/responses/*.json");
-        $totalRun = count($files);
-        $totalButir = 0;
-        $totalRetry = 0;
-        $totalJsonInvalid = 0;
-        $kondisiStats = [1 => ['run' => 0, 'butir' => 0, 'retry' => 0], 2 => ['run' => 0, 'butir' => 0, 'retry' => 0], 3 => ['run' => 0, 'butir' => 0, 'retry' => 0]];
-
-        foreach ($files as $file) {
-            $content = json_decode(file_get_contents($file), true);
-            $runId = basename($file, '.json');
-            // Parse run_id: C-KONDISI-PROFIL
-            preg_match('/^C-(\d)-P(\d+)$/', $runId, $match);
-            if ($match) {
-                $kondisi = (int) $match[1];
-                $profil = $match[2];
-                $totalRun--; // count already, tapi catat stat
-                $kondisiStats[$kondisi]['run']++;
-
-                // Cek butir terpetakan
-                if (isset($content['meals']) && is_array($content['meals'])) {
-                    foreach ($content['meals'] as $meal) {
-                        if (isset($meal['items']) && is_array($meal['items'])) {
-                            $totalButir += count($meal['items']);
-                        }
+                    if ($index < $totalRuns) {
+                        sleep(self::JEDA_DETIK);
                     }
                 }
 
-                // Cek retry
-                $totalRetry += ($content['retry_count'] ?? 0);
-
-                // Cek json_invalid
-                if (isset($content['response_type']) && $content['response_type'] === 'invalid') {
-                    $totalJsonInvalid++;
+                $runsRows[] = $entry['run_row'];
+                foreach ($entry['item_rows'] as $itemRow) {
+                    $itemsRows[] = $itemRow;
                 }
+                $runsDetail[] = $entry['detail'];
             }
         }
 
-        // Tulis ringkasan
-        $ringkasan = [
-            'total_pilot_run' => $totalRun,
-            'total_butir_terpetakan' => $totalButir,
-            'total_retry' => $totalRetry,
-            'total_json_invalid' => $totalJsonInvalid,
-            'statistik_kondisi' => $kondisiStats,
-            'profil_yang_diuji' => ['P06 (C1)', 'P13 (C2)', 'P17 (C3)'],
-            'tanggal' => date('Y-m-d H:i:s'),
-        ];
+        $this->writeCsv("{$outDir}/runs.csv", $runsRows);
+        $this->writeCsv("{$outDir}/items.csv", $itemsRows);
+        file_put_contents("{$outDir}/runs.json", json_encode($runsDetail, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE));
 
-        file_put_contents("$pilotPath/ringkasan.json", json_encode($ringkasan, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE));
+        $ringkasan = $this->buildSummary($runsRows, $itemsRows, $isPilot);
+        file_put_contents("{$outDir}/ringkasan.json", json_encode($ringkasan, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE));
+
+        $this->info("Selesai. Hasil disimpan di: {$outDir}");
+
+        return self::SUCCESS;
     }
 
-    /** Catat run pilot yang gagal. */
-    private function catatRunGagalPilot(string $runId, int $kondisi, string $profilKode, Exception $e): void
+    /**
+     * @param  array<string, array<string, mixed>>  $profiles
+     * @return array<int, array<string, mixed>>
+     */
+    private function resolveTargetProfiles(array $profiles, bool $isPilot, ?string $selectedProfil): array
     {
-        $path = "$pilotPath/gagal-$runId.txt";
-        $content = "Run $runId gagal: ".$e->getMessage()."\n";
-        $content .= "Kondisi: $kondisi\n";
-        $content .= "Profil: $profilKode\n";
-        $content .= "Waktu: ".date('Y-m-d H:i:s')."\n";
-        file_put_contents($path, $content);
+        if ($selectedProfil !== null) {
+            return isset($profiles[$selectedProfil]) ? [$profiles[$selectedProfil]] : [];
+        }
+
+        if ($isPilot) {
+            $result = [];
+            foreach (self::PILOT_PROFILES as $code) {
+                if (isset($profiles[$code])) {
+                    $result[] = $profiles[$code];
+                }
+            }
+
+            return $result;
+        }
+
+        return array_values($profiles);
+    }
+
+    /**
+     * @return array<string, array<string, mixed>>
+     */
+    private function loadProfiles(string $csvPath): array
+    {
+        $rows = array_map('str_getcsv', file($csvPath) ?: []);
+        if ($rows === []) {
+            return [];
+        }
+
+        $header = array_map('trim', (array) array_shift($rows));
+        $map = [];
+
+        foreach ($rows as $row) {
+            if (! is_array($row) || count($row) < count($header)) {
+                continue;
+            }
+            $assoc = array_combine($header, array_map('trim', $row));
+            $codeRaw = $assoc['profil'] ?? $assoc['profile_id'] ?? '';
+            if (! is_array($assoc) || $codeRaw === '') {
+                continue;
+            }
+
+            $pid = strtoupper((string) $codeRaw);
+            $rawGender = strtolower((string) ($assoc['jenis_kelamin'] ?? $assoc['gender'] ?? ''));
+            $gender = in_array($rawGender, ['l', 'laki-laki', 'male', 'm'], true) ? 'male' : 'female';
+
+            $rawActivity = strtolower((string) ($assoc['aktivitas'] ?? $assoc['activity_level'] ?? 'light'));
+            $activity = match (true) {
+                str_contains($rawActivity, 'berat') || $rawActivity === 'heavy' => 'heavy',
+                str_contains($rawActivity, 'sedang') || $rawActivity === 'moderate' => 'moderate',
+                default => 'light',
+            };
+
+            $map[$pid] = [
+                'profile_id' => $pid,
+                'gender' => $gender,
+                'age' => (int) ($assoc['usia'] ?? $assoc['age'] ?? 25),
+                'weight_kg' => (float) ($assoc['berat_kg'] ?? $assoc['weight_kg'] ?? 60),
+                'height_cm' => (float) ($assoc['tinggi_cm'] ?? $assoc['height_cm'] ?? 165),
+                'activity_level' => $activity,
+            ];
+        }
+
+        return $map;
+    }
+
+    /**
+     * @param  array<string, mixed>  $profil
+     * @param  array{pal_factor: float, bmr_kcal: float, tdee_kcal: float}  $tdeeCalc
+     * @param  Collection<int, TkpiFood>  $allFoods
+     * @return array{run_row: array<string, mixed>, item_rows: array<int, array<string, mixed>>, detail: array<string, mixed>}
+     */
+    private function executeLiveRun(
+        string $runId,
+        int $kondisi,
+        array $profil,
+        array $tdeeCalc,
+        Collection $allFoods,
+        string $responseFile,
+    ): array {
+        $this->validationService->resetRun();
+        $startedAt = now()->toIso8601String();
+        $startMicro = microtime(true);
+
+        $tdeeKcal = (float) $tdeeCalc['tdee_kcal'];
+        $apiRequests = 0;
+        $httpStatus = null;
+        $errorType = null;
+        $parsed = null;
+        $candidates = collect();
+
+        if ($kondisi === 3) {
+            $candidates = $this->ragService->retrieve($tdeeKcal);
+        }
+
+        try {
+            $apiRequests++;
+            if ($kondisi === 1 || $kondisi === 2) {
+                $barisTdee = $kondisi === 2
+                    ? strtr((string) config('prompt-uji.baris_tdee'), [':tdee' => number_format($tdeeKcal, 2, '.', '')])
+                    : '';
+
+                $text = strtr((string) config('prompt-uji.permintaan'), [
+                    ':jenis_kelamin' => (string) config('prompt-uji.label_jenis_kelamin.'.$profil['gender']),
+                    ':usia' => (string) $profil['age'],
+                    ':berat' => number_format((float) $profil['weight_kg'], 2, '.', ''),
+                    ':tinggi' => number_format((float) $profil['height_cm'], 2, '.', ''),
+                    ':aktivitas' => (string) config('prompt-uji.label_aktivitas.'.$profil['activity_level']),
+                    ':baris_tdee' => $barisTdee,
+                ]);
+
+                $payload = [
+                    'systemInstruction' => [
+                        'parts' => [['text' => (string) config('prompt-uji.system_instruksi')]],
+                    ],
+                    'contents' => [
+                        ['role' => 'user', 'parts' => [['text' => $text]]],
+                    ],
+                    'generationConfig' => [
+                        'temperature' => 0.2,
+                        'topP' => 0.95,
+                        'seed' => 42,
+                        'maxOutputTokens' => 8192,
+                    ],
+                ];
+
+                $url = sprintf(
+                    'https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent',
+                    config('services.gemini.model'),
+                );
+
+                $response = $this->geminiService->sendWithoutSchema($url, $payload);
+                $httpStatus = $response->status();
+                $rawBody = $response->body();
+                file_put_contents($responseFile, $rawBody);
+
+                $parsed = $this->geminiService->parseLooseJson($response->json('candidates.0.content.parts.0.text'));
+            } else {
+                $context = $this->ragService->buildContext($candidates);
+                $parsed = $this->geminiService->recommendMenu([], 'Buatkan menu makan sehat untuk satu hari.', $tdeeKcal, $context, null);
+                $rawBody = (string) ($this->geminiService->lastRawResponse() ?? '');
+                file_put_contents($responseFile, $rawBody);
+                $httpStatus = 200;
+            }
+        } catch (GeminiException $e) {
+            $rawBody = (string) ($this->geminiService->lastRawResponse() ?? '');
+            if ($rawBody !== '') {
+                file_put_contents($responseFile, $rawBody);
+            }
+            $httpStatus = $e->httpStatus;
+            $errorType = $e->errorType;
+        }
+
+        $durationMs = (int) round((microtime(true) - $startMicro) * 1000);
+        $rawForEval = is_file($responseFile) ? (string) file_get_contents($responseFile) : '';
+
+        return $this->buildRunOutput(
+            $runId,
+            $kondisi,
+            $profil,
+            $tdeeCalc,
+            $startedAt,
+            $durationMs,
+            $apiRequests,
+            $httpStatus,
+            $errorType,
+            $rawForEval,
+            $parsed,
+            $candidates,
+            $allFoods,
+        );
+    }
+
+    /**
+     * @param  array<string, mixed>  $profil
+     * @param  array{pal_factor: float, bmr_kcal: float, tdee_kcal: float}  $tdeeCalc
+     * @param  Collection<int, TkpiFood>  $allFoods
+     * @return array{run_row: array<string, mixed>, item_rows: array<int, array<string, mixed>>, detail: array<string, mixed>}
+     */
+    private function evaluateFromRawBody(
+        string $runId,
+        int $kondisi,
+        array $profil,
+        array $tdeeCalc,
+        string $rawBody,
+        Collection $allFoods,
+        ?Collection $candidates,
+        int $durationMs,
+    ): array {
+        $this->validationService->resetRun();
+        $startedAt = now()->toIso8601String();
+        $parsed = null;
+        $errorType = null;
+        $httpStatus = null;
+
+        $decodedEnvelope = json_decode($rawBody, true);
+        if (is_array($decodedEnvelope)) {
+            $candidateText = $decodedEnvelope['candidates'][0]['content']['parts'][0]['text'] ?? null;
+            if (is_string($candidateText)) {
+                $httpStatus = 200;
+                if ($kondisi === 1 || $kondisi === 2) {
+                    try {
+                        $parsed = $this->geminiService->parseLooseJson($candidateText);
+                    } catch (GeminiException $e) {
+                        $errorType = $e->errorType;
+                    }
+                } else {
+                    $inner = json_decode($candidateText, true);
+                    if (is_array($inner) && isset($inner['meals']) && is_array($inner['meals'])) {
+                        $parsed = $inner;
+                    } else {
+                        $errorType = 'json_invalid';
+                    }
+                }
+            } elseif (isset($decodedEnvelope['error']['code'])) {
+                $httpStatus = (int) $decodedEnvelope['error']['code'];
+                $errorType = match (true) {
+                    $httpStatus === 429 => 'http_429',
+                    $httpStatus >= 500 => 'http_5xx',
+                    $httpStatus >= 400 => 'http_4xx',
+                    default => 'lain',
+                };
+            }
+        }
+
+        return $this->buildRunOutput(
+            $runId,
+            $kondisi,
+            $profil,
+            $tdeeCalc,
+            $startedAt,
+            $durationMs,
+            1,
+            $httpStatus,
+            $errorType,
+            $rawBody,
+            $parsed,
+            $candidates ?? collect(),
+            $allFoods,
+        );
+    }
+
+    /**
+     * @param  array<string, mixed>  $profil
+     * @param  array{pal_factor: float, bmr_kcal: float, tdee_kcal: float}  $tdeeCalc
+     * @param  array<string, mixed>|null  $parsed
+     * @param  Collection<int, TkpiFood>  $candidates
+     * @param  Collection<int, TkpiFood>  $allFoods
+     * @return array{run_row: array<string, mixed>, item_rows: array<int, array<string, mixed>>, detail: array<string, mixed>}
+     */
+    private function buildRunOutput(
+        string $runId,
+        int $kondisi,
+        array $profil,
+        array $tdeeCalc,
+        string $startedAt,
+        int $durationMs,
+        int $apiRequests,
+        ?int $httpStatus,
+        ?string $errorType,
+        string $rawBody,
+        ?array $parsed,
+        Collection $candidates,
+        Collection $allFoods,
+    ): array {
+        $tdeeKcal = (float) $tdeeCalc['tdee_kcal'];
+        $itemRows = [];
+        $nButir = 0;
+        $nCocok = 0;
+        $nKemungkinan = 0;
+        $nTidakDitemukan = 0;
+        $nVerifikasiManual = 0;
+        $nButirTerpetakan = 0;
+        $eTotalKlaim = 0.0;
+        $eTotalTkpi = 0.0;
+        $ccrAwal = '';
+        $ccrAkhir = '';
+        $isCompliant = false;
+        $energyDiff = '';
+
+        $jsonDiselamatkan = ($kondisi === 1 || $kondisi === 2)
+            ? $this->geminiService->lastJsonRescued()
+            : false;
+
+        if ($errorType !== null || ! is_array($parsed) || ! isset($parsed['meals']) || ! is_array($parsed['meals'])) {
+            $status = 'gagal';
+            $errorType ??= 'json_invalid';
+        } else {
+            $status = 'berhasil';
+            $urutan = 0;
+
+            if ($kondisi === 3) {
+                $allowedIds = $candidates->pluck('id')->map(fn ($id) => (int) $id)->all();
+                $validation = $this->validationService->validateStructureAndIds($parsed['meals'], $allowedIds);
+                $recalc = $validation['valid'] ? $this->validationService->recalculate($parsed['meals'], $allFoods) : null;
+
+                foreach ($parsed['meals'] as $meal) {
+                    $mealTime = (string) ($meal['meal_time'] ?? '');
+                    foreach ((array) ($meal['items'] ?? []) as $item) {
+                        $urutan++;
+                        $nButir++;
+                        $foodId = (int) ($item['tkpi_food_id'] ?? 0);
+                        $portion = (float) ($item['portion_gram'] ?? 0);
+                        $claimed = (float) ($item['estimated_energy_kcal'] ?? 0);
+                        $eTotalKlaim += $claimed;
+
+                        /** @var TkpiFood|null $food */
+                        $food = $allFoods->get($foodId);
+                        $tkpiEnergy100g = $food ? (float) $food->energy_kcal : 0.0;
+                        $tkpiEnergyItem = round(($portion / 100) * $tkpiEnergy100g, 2);
+                        $eTotalTkpi += $tkpiEnergyItem;
+                        $nButirTerpetakan++;
+                        $nCocok++;
+
+                        $ape = $tkpiEnergyItem > 0
+                            ? round(abs($claimed - $tkpiEnergyItem) / $tkpiEnergyItem * 100, 4)
+                            : null;
+
+                        $itemRows[] = [
+                            'run_id' => $runId,
+                            'urutan' => $urutan,
+                            'meal_time' => $mealTime,
+                            'nama_model' => '',
+                            'portion_gram' => $portion,
+                            'energi_klaim_model' => $claimed,
+                            'sumber_pemetaan' => 'id',
+                            'tkpi_food_id' => $food?->id ?? '',
+                            'tkpi_code' => $food?->food_code ?? '',
+                            'food_name' => $food?->food_name ?? '',
+                            'energi_tkpi_100g' => $tkpiEnergy100g,
+                            'energi_tkpi_butir' => $tkpiEnergyItem,
+                            'skor_kemiripan' => '',
+                            'status_pencocokan' => 'cocok',
+                            'keputusan_manual' => '',
+                            'ape_persen' => $ape ?? '',
+                        ];
+                    }
+                }
+
+                $eTotalKlaim = round($eTotalKlaim, 2);
+                $eTotalTkpi = round($eTotalTkpi, 2);
+                $energyDiff = round($eTotalTkpi - $tdeeKcal, 2);
+                $ccrData = $this->validationService->computeCcr($eTotalTkpi, $tdeeKcal);
+                $ccrAwal = $this->validationService->initialCcrPercent() ?? $ccrData['ccr_percent'];
+                $ccrAkhir = $ccrData['ccr_percent'];
+                $isCompliant = $ccrData['is_compliant'];
+            } else {
+                foreach ($parsed['meals'] as $meal) {
+                    $mealTime = (string) ($meal['meal_time'] ?? '');
+                    foreach ((array) ($meal['items'] ?? []) as $item) {
+                        $urutan++;
+                        $nButir++;
+                        $namaModel = (string) ($item['nama_bahan'] ?? $item['nama'] ?? '');
+                        $portion = (float) ($item['berat_gram'] ?? $item['portion_gram'] ?? 0);
+                        $claimed = (float) ($item['estimasi_energi_kcal'] ?? $item['estimated_energy_kcal'] ?? 0);
+                        $eTotalKlaim += $claimed;
+
+                        $match = $this->matchFoodName($namaModel, $allFoods);
+                        $statusCocok = $match['status'];
+                        $score = $match['score'];
+                        /** @var TkpiFood|null $food */
+                        $food = $match['food'];
+
+                        $tkpiEnergy100g = $food ? (float) $food->energy_kcal : null;
+                        $tkpiEnergyItem = ($food && $statusCocok === 'cocok')
+                            ? round(($portion / 100) * (float) $food->energy_kcal, 2)
+                            : null;
+
+                        if ($statusCocok === 'cocok') {
+                            $nCocok++;
+                            $nButirTerpetakan++;
+                            $eTotalTkpi += (float) $tkpiEnergyItem;
+                        } elseif ($statusCocok === 'kemungkinan') {
+                            $nKemungkinan++;
+                        } elseif ($statusCocok === 'verifikasi manual') {
+                            $nVerifikasiManual++;
+                        } else {
+                            $nTidakDitemukan++;
+                        }
+
+                        $ape = ($statusCocok === 'cocok' && $tkpiEnergyItem !== null && $tkpiEnergyItem > 0)
+                            ? round(abs($claimed - $tkpiEnergyItem) / $tkpiEnergyItem * 100, 4)
+                            : null;
+
+                        $itemRows[] = [
+                            'run_id' => $runId,
+                            'urutan' => $urutan,
+                            'meal_time' => $mealTime,
+                            'nama_model' => $namaModel,
+                            'portion_gram' => $portion,
+                            'energi_klaim_model' => $claimed,
+                            'sumber_pemetaan' => 'nama',
+                            'tkpi_food_id' => $food?->id ?? '',
+                            'tkpi_code' => $food?->food_code ?? '',
+                            'food_name' => $food?->food_name ?? '',
+                            'energi_tkpi_100g' => $tkpiEnergy100g ?? '',
+                            'energi_tkpi_butir' => $tkpiEnergyItem ?? '',
+                            'skor_kemiripan' => number_format($score, 4, '.', ''),
+                            'status_pencocokan' => $statusCocok,
+                            'keputusan_manual' => '',
+                            'ape_persen' => $ape ?? '',
+                        ];
+                    }
+                }
+
+                $eTotalKlaim = round($eTotalKlaim, 2);
+                $eTotalTkpi = round($eTotalTkpi, 2);
+                $energyDiff = round($eTotalKlaim - $tdeeKcal, 2);
+                $ccrData = $this->validationService->computeCcr($eTotalKlaim, $tdeeKcal);
+                $ccrAwal = $this->validationService->initialCcrPercent() ?? $ccrData['ccr_percent'];
+                $ccrAkhir = $ccrData['ccr_percent'];
+                $isCompliant = $ccrData['is_compliant'];
+            }
+        }
+
+        $retryId = $this->validationService->idRetryCount();
+        $retryCcr = $this->validationService->ccrRetryCount();
+        $retryTotal = $this->validationService->totalRetries();
+
+        $runRow = [
+            'run_id' => $runId,
+            'kondisi' => $kondisi,
+            'profile_id' => $profil['profile_id'],
+            'gender' => $profil['gender'],
+            'age' => $profil['age'],
+            'weight_kg' => $profil['weight_kg'],
+            'height_cm' => $profil['height_cm'],
+            'activity_level' => $profil['activity_level'],
+            'pal_factor' => $tdeeCalc['pal_factor'],
+            'bmr_kcal' => $tdeeCalc['bmr_kcal'],
+            'tdee_kcal' => $tdeeCalc['tdee_kcal'],
+            'status' => $status,
+            'error_type' => $errorType ?? '',
+            'http_status' => $httpStatus ?? '',
+            'started_at' => $startedAt,
+            'duration_ms' => $durationMs,
+            'api_requests' => $apiRequests,
+            'json_diselamatkan' => $jsonDiselamatkan ? 'true' : 'false',
+            'n_butir' => $status === 'berhasil' ? $nButir : '',
+            'n_cocok' => $status === 'berhasil' ? $nCocok : '',
+            'n_kemungkinan' => $status === 'berhasil' ? $nKemungkinan : '',
+            'n_tidak_ditemukan' => $status === 'berhasil' ? $nTidakDitemukan : '',
+            'n_verifikasi_manual' => $status === 'berhasil' ? $nVerifikasiManual : '',
+            'n_butir_terpetakan' => $status === 'berhasil' ? $nButirTerpetakan : '',
+            'e_total_klaim' => $status === 'berhasil' ? $eTotalKlaim : '',
+            'e_total_tkpi' => $status === 'berhasil' ? $eTotalTkpi : '',
+            'energy_diff' => $status === 'berhasil' ? $energyDiff : '',
+            'ccr_awal' => $status === 'berhasil' ? $ccrAwal : '',
+            'ccr_akhir' => $status === 'berhasil' ? $ccrAkhir : '',
+            'is_compliant' => $status === 'berhasil' ? ($isCompliant ? 'true' : 'false') : '',
+            'retry_id' => $retryId,
+            'retry_ccr' => $retryCcr,
+            'retry_total' => $retryTotal,
+        ];
+
+        return [
+            'run_row' => $runRow,
+            'item_rows' => $itemRows,
+            'detail' => [
+                'run' => $runRow,
+                'items' => $itemRows,
+                'raw_present' => $rawBody !== '',
+            ],
+        ];
+    }
+
+    /**
+     * @param  Collection<int, TkpiFood>  $allFoods
+     * @return array{status: string, score: float, food: TkpiFood|null}
+     */
+    private function matchFoodName(string $queryName, Collection $allFoods): array
+    {
+        $normalizedQuery = strtolower(trim(preg_replace('/[^a-z0-9\s]+/i', ' ', $queryName) ?? ''));
+        $queryTokens = array_values(array_unique(array_filter(preg_split('/\s+/', $normalizedQuery) ?: [])));
+
+        if ($queryTokens === []) {
+            return ['status' => 'tidak ditemukan', 'score' => 0.0, 'food' => null];
+        }
+
+        if ($this->foodNameMatcher !== null && method_exists($this->foodNameMatcher, 'match')) {
+            /** @var mixed $res */
+            $res = $this->foodNameMatcher->match($queryName, $allFoods);
+            if (is_array($res) && isset($res['status'])) {
+                return [
+                    'status' => (string) $res['status'],
+                    'score' => (float) ($res['score'] ?? 0.0),
+                    'food' => $res['food'] instanceof TkpiFood ? $res['food'] : null,
+                ];
+            }
+        }
+
+        $bestScore = 0.0;
+        $scored = [];
+
+        foreach ($allFoods as $food) {
+            $candNorm = strtolower(trim(preg_replace('/[^a-z0-9\s]+/i', ' ', (string) $food->food_name) ?? ''));
+            $candTokens = array_flip(array_filter(preg_split('/\s+/', $candNorm) ?: []));
+            $matchedCount = 0;
+            foreach ($queryTokens as $tok) {
+                if (isset($candTokens[$tok])) {
+                    $matchedCount++;
+                }
+            }
+            $score = round($matchedCount / count($queryTokens), 4);
+            if ($score > $bestScore) {
+                $bestScore = $score;
+            }
+            if ($score > 0) {
+                $scored[] = ['score' => $score, 'food' => $food];
+            }
+        }
+
+        usort($scored, fn ($a, $b) => $b['score'] <=> $a['score']);
+
+        if ($bestScore >= 0.92) {
+            $top = $scored[0];
+            $tied = array_filter($scored, fn ($s) => abs($top['score'] - $s['score']) <= 0.02);
+            if (count($tied) > 1) {
+                return ['status' => 'verifikasi manual', 'score' => $top['score'], 'food' => $top['food']];
+            }
+
+            return ['status' => 'cocok', 'score' => $top['score'], 'food' => $top['food']];
+        }
+
+        if ($bestScore >= 0.75) {
+            return ['status' => 'kemungkinan', 'score' => $bestScore, 'food' => $scored[0]['food'] ?? null];
+        }
+
+        return ['status' => 'tidak ditemukan', 'score' => $bestScore, 'food' => null];
+    }
+
+    /**
+     * @param  array<int, array<string, mixed>>  $rows
+     */
+    private function writeCsv(string $path, array $rows): void
+    {
+        $fp = fopen($path, 'w');
+        if ($fp === false) {
+            return;
+        }
+
+        if ($rows !== []) {
+            fputcsv($fp, array_keys($rows[0]));
+            foreach ($rows as $row) {
+                fputcsv($fp, array_values($row));
+            }
+        }
+
+        fclose($fp);
+    }
+
+    /**
+     * @param  array<int, array<string, mixed>>  $runsRows
+     * @param  array<int, array<string, mixed>>  $itemsRows
+     * @return array<string, mixed>
+     */
+    private function buildSummary(array $runsRows, array $itemsRows, bool $isPilot): array
+    {
+        $byCond = [1 => [], 2 => [], 3 => []];
+        foreach ($runsRows as $r) {
+            $c = (int) ($r['kondisi'] ?? 0);
+            if (isset($byCond[$c])) {
+                $byCond[$c][] = $r;
+            }
+        }
+
+        $summaryCond = [];
+        foreach ([1, 2, 3] as $c) {
+            $rows = $byCond[$c];
+            $successRows = array_filter($rows, fn ($r) => ($r['status'] ?? '') === 'berhasil');
+            $jsonInvalid = count(array_filter($rows, fn ($r) => ($r['error_type'] ?? '') === 'json_invalid'));
+            $jsonRescued = count(array_filter($rows, fn ($r) => ($r['json_diselamatkan'] ?? '') === 'true'));
+            $compliant = count(array_filter($successRows, fn ($r) => ($r['is_compliant'] ?? '') === 'true'));
+            $ccrs = array_values(array_filter(array_map(fn ($r) => is_numeric($r['ccr_akhir'] ?? null) ? (float) $r['ccr_akhir'] : null, $successRows), fn ($v) => $v !== null));
+
+            $summaryCond[$c] = [
+                'total_runs' => count($rows),
+                'berhasil' => count($successRows),
+                'gagal' => count($rows) - count($successRows),
+                'json_invalid' => $jsonInvalid,
+                'json_diselamatkan' => $jsonRescued,
+                'compliant_count' => $compliant,
+                'ccr_mean' => $ccrs !== [] ? round(array_sum($ccrs) / count($ccrs), 2) : null,
+                'ccr_min' => $ccrs !== [] ? min($ccrs) : null,
+                'ccr_max' => $ccrs !== [] ? max($ccrs) : null,
+            ];
+        }
+
+        return [
+            'mode' => $isPilot ? 'pilot' : 'final',
+            'total_runs_exported' => count($runsRows),
+            'total_items_exported' => count($itemsRows),
+            'per_kondisi' => $summaryCond,
+        ];
     }
 }
