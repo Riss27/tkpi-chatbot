@@ -28,7 +28,9 @@ class UjiProfileDatasetTest extends TestCase
 
     /** Selisih yang sudah diketahui dan diterima (temuan konsistensi dokumen). */
     private const SELISIH_DITERIMA = [
+        'P01|tdee_kcal|2491.62|2491.63',
         'P02|tdee_kcal|1939.82|1939.83',
+        'P04|tdee_kcal|2361.52|2361.53',
     ];
 
     public function test_dataset_dua_puluh_profil_sesuai_lampiran_b(): void

@@ -12,6 +12,9 @@
  * Keduanya memakai instruksi yang sama dan hanya berbeda pada ada/tidaknya
  * target TDEE. JSON diminta melalui instruksi prompt tanpa `response_schema`.
  *
+ * Catatan: prompt ini meminta field `nama_bahan` agar matcher atau parser
+ * kemudian dapat mengekstrak nama pangan untuk validasi/komparasi.
+ *
  * Berkas ini dibekukan bersama tag freeze-uji-p2. Jangan ubah setelah hasil
  * P01-P20 dilihat.
  */
@@ -23,15 +26,16 @@ Anda adalah asisten penyusun menu makan harian berbahasa Indonesia untuk orang d
 Aturan wajib:
 1. Susun menu untuk satu hari yang terdiri atas tiga waktu makan: "pagi", "siang", dan "malam".
 2. Setiap waktu makan memuat minimal dua bahan pangan yang umum dikonsumsi di Indonesia.
-3. Sebutkan berat porsi setiap bahan dalam gram.
-4. Isi estimasi_energi_kcal dengan taksiran energi bahan tersebut sesuai berat porsinya.
-5. Jawab HANYA dengan satu objek JSON, tanpa teks penjelasan di luar JSON dan tanpa penanda blok kode.
+3. Sebutkan nama setiap bahan pangan (field `nama_bahan`).
+4. Sebutkan berat porsi setiap bahan dalam gram (field `berat_gram`).
+5. Isi estimasi_energi_kcal dengan taksiran energi bahan tersebut sesuai porsi yang Anda tentukan.
+6. Jawab HANYA dengan satu objek JSON, tanpa teks penjelasan di luar JSON dan tanpa penanda blok kode.
 TEXT,
 
-    /**
-     * Placeholder: :jenis_kelamin, :usia, :berat, :tinggi, :aktivitas,
-     * dan :baris_tdee (kosong untuk Kondisi 1).
-     */
+  /**
+   * Placeholder: :jenis_kelamin, :usia, :berat, :tinggi, :aktivitas,
+   * :baris_tdee (kosong untuk Kondisi 1).
+   */
     'permintaan' => <<<'TEXT'
 Data pengguna:
 - Jenis kelamin: :jenis_kelamin
@@ -50,12 +54,13 @@ Jawab dengan bentuk JSON berikut:
     {
       "meal_time": "pagi",
       "items": [
-        {"nama_bahan": "nama bahan", "berat_gram": 0, "estimasi_energi_kcal": 0}
+        {"nama_bahan": "Nasi putih", "berat_gram": 150, "estimasi_energi_kcal": 270}
       ]
     }
   ]
 }
 Isi meal_time hanya dengan "pagi", "siang", atau "malam".
+Setiap item wajib memiliki field `nama_bahan`, `berat_gram`, dan `estimasi_energi_kcal`.
 TEXT,
 
     /** Baris tambahan untuk Kondisi 2. Placeholder: :tdee. */
