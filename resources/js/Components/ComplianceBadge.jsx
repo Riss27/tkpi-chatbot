@@ -5,7 +5,7 @@
  * selalu ditampilkan sebagai "belum tervalidasi". Pada Prototipe 2 badge ini
  * memakai is_compliant hasil MenuValidationService.
  */
-export default function ComplianceBadge({ tentative = true, isCompliant = false }) {
+export default function ComplianceBadge({ tentative = false, isCompliant = false }) {
     if (tentative) {
         return (
             <span
@@ -23,7 +23,7 @@ export default function ComplianceBadge({ tentative = true, isCompliant = false 
         </span>
     ) : (
         <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-3 py-1 text-xs font-medium text-amber-700">
-            <span aria-hidden="true">●</span> Di luar toleransi
+            <span aria-hidden="true">●</span> Di luar toleransi ±10%
         </span>
     );
 }

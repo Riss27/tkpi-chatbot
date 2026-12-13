@@ -27,7 +27,7 @@ export default function MenuCard({ recommendation }) {
         <section className="mt-3 rounded-xl border border-slate-200 bg-slate-50 p-4">
             <header className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="text-sm font-semibold text-slate-800">Rekomendasi menu harian</h3>
-                <ComplianceBadge tentative isCompliant={recommendation.is_compliant} />
+                <ComplianceBadge isCompliant={recommendation.is_compliant} />
             </header>
 
             <dl className="mt-3 grid gap-2 text-sm sm:grid-cols-3">
@@ -48,15 +48,14 @@ export default function MenuCard({ recommendation }) {
                 </div>
             </dl>
 
-            <div className="mt-3 grid gap-3 sm:grid-cols-3">
+            <div className="mt-3 grid gap-3 grid-cols-1 xl:grid-cols-3">
                 {meals.map((meal) => (
                     <MealTimeGroup key={meal.meal_time} meal={meal} />
                 ))}
             </div>
 
             <p className="mt-3 text-xs text-slate-500">
-                Angka energi pada Prototipe 1 masih estimasi model dan belum dihitung ulang dari data TKPI.
-                Total serta persentase di atas bersifat indikatif.
+                Energi dihitung ulang berdasarkan data komposisi pangan TKPI 2020 (asumsi BDD 100%).
             </p>
         </section>
     );
