@@ -39,6 +39,19 @@ class GeminiService
     private const RESPONSE_TYPES = ['recommendation', 'explanation'];
 
     /**
+     * Teks mentah respons terakhir yang diterima dari API. Dipakai perintah
+     * pengujian Bab 5 untuk menyimpan `responses/<run_id>.json` apa adanya,
+     * tanpa mengolah ulang.
+     */
+    private ?string $lastRawResponse = null;
+
+    /** Respons mentah dari pemanggilan terakhir; null bila belum ada. */
+    public function lastRawResponse(): ?string
+    {
+        return $this->lastRawResponse;
+    }
+
+    /**
      * Minta susunan menu harian ke Gemini.
      *
      * @param  array<int, array{role: string, content: string}>  $history  8 pesan terakhir sebelum pesan terbaru.
@@ -52,11 +65,6 @@ class GeminiService
      */
     public function recommendMenu(array $history, string $userMessage, float $tdeeKcal, string $context, ?string $correction = null): array
     {
-        $apiKey = config('services.gemini.key');
-        if (blank($apiKey)) {
-            throw new GeminiException('Layanan rekomendasi belum dikonfigurasi.');
-        }
-
         $payload = [
             'systemInstruction' => [
                 'parts' => [['text' => $this->systemInstruction()]],
@@ -77,29 +85,128 @@ class GeminiService
             config('services.gemini.model'),
         );
 
+        $response = $this->send($url, $payload);
+
+        return $this->parseResponse($response->json('candidates.0.content.parts.0.text'));
+    }
+
+    /**
+     * Kirim payload ke Gemini dan petakan kegagalan ke GeminiException
+     * bertipe. Status HTTP asli disimpan pada exception agar perintah
+     * pengujian dapat membedakan 429, 5xx, timeout, dan koneksi putus.
+     *
+     * @param  array<string, mixed>  $payload
+     */
+    private function send(string $url, array $payload): \Illuminate\Http\Client\Response
+    {
+        $apiKey = config('services.gemini.key');
+        if (blank($apiKey)) {
+            throw GeminiException::config();
+        }
+
         try {
             $response = Http::withHeaders(['x-goog-api-key' => $apiKey])
                 ->timeout(self::TIMEOUT_SECONDS)
                 ->post($url, $payload);
         } catch (\Illuminate\Http\Client\ConnectionException $e) {
-            // Timeout atau jaringan putus: tidak di-retry (Tabel 4.18).
             Log::error('Gemini: koneksi gagal.', ['message' => $e->getMessage()]);
-            throw new GeminiException('Layanan rekomendasi tidak merespons. Silakan coba lagi.');
+
+            // cURL error 28 = operasi melewati batas waktu; selebihnya
+            // dianggap gangguan jaringan (DNS, koneksi ditolak, putus).
+            throw str_contains($e->getMessage(), 'cURL error 28')
+                || str_contains($e->getMessage(), 'timed out')
+                ? GeminiException::timeout($e)
+                : GeminiException::network($e);
         }
 
         // Bukti mentah untuk lampiran Bab 5. Header tidak ikut disimpan
         // sehingga API key tidak pernah tertulis ke disk.
         $this->recordEvidence($payload, $response->status(), $response->body());
+        $this->lastRawResponse = $response->body();
 
         if ($response->failed()) {
             Log::error('Gemini: respons gagal.', [
                 'status' => $response->status(),
                 'body' => $response->body(),
             ]);
-            throw new GeminiException('Layanan rekomendasi sedang bermasalah. Silakan coba lagi.');
+
+            throw GeminiException::http($response->status());
         }
 
-        return $this->parseResponse($response->json('candidates.0.content.parts.0.text'));
+        return $response;
+    }
+
+    /**
+     * Kondisi 1 dan 2 pengujian Bab 5: permintaan tanpa akses TKPI dan tanpa
+     * `response_schema`. Parameter pembangkitan sama persis dengan sistem
+     * usulan; hanya isi prompt yang berbeda.
+     *
+     * @param  array{gender: string, age: int, weight_kg: float, height_cm: float, activity_level: string, tdee_kcal?: float|null}  $profil
+     * @return array<string, mixed> Keluaran JSON model apa adanya setelah diperiksa bentuk luarnya.
+     *
+     * @throws GeminiException
+     */
+    public function recommendWithoutTkpi(array $profil, ?float $tdeeKcal = null): array
+    {
+        $barisTdee = $tdeeKcal === null
+            ? ''
+            : strtr(config('prompt-uji.baris_tdee'), [':tdee' => number_format($tdeeKcal, 2, '.', '')]);
+
+        $text = strtr(config('prompt-uji.permintaan'), [
+            ':jenis_kelamin' => config('prompt-uji.label_jenis_kelamin.'.$profil['gender']),
+            ':usia' => (string) $profil['age'],
+            ':berat' => number_format((float) $profil['weight_kg'], 2, '.', ''),
+            ':tinggi' => number_format((float) $profil['height_cm'], 2, '.', ''),
+            ':aktivitas' => config('prompt-uji.label_aktivitas.'.$profil['activity_level']),
+            ':baris_tdee' => $barisTdee,
+        ]);
+
+        $payload = [
+            'systemInstruction' => [
+                'parts' => [['text' => config('prompt-uji.system_instruksi')]],
+            ],
+            'contents' => [
+                ['role' => 'user', 'parts' => [['text' => $text]]],
+            ],
+            'generationConfig' => [
+                'temperature' => self::TEMPERATURE,
+                'topP' => self::TOP_P,
+                'seed' => self::SEED,
+                'maxOutputTokens' => self::MAX_OUTPUT_TOKENS,
+            ],
+        ];
+
+        $url = sprintf(
+            'https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent',
+            config('services.gemini.model'),
+        );
+
+        $response = $this->send($url, $payload);
+
+        return $this->parseLooseJson($response->json('candidates.0.content.parts.0.text'));
+    }
+
+    /**
+     * Periksa bentuk luar keluaran Kondisi 1/2 yang diminta melalui instruksi
+     * prompt. Hanya `meals` yang diwajibkan; isi tiap butir dibaca perintah
+     * pengujian dan tidak ditafsirkan di sini.
+     *
+     * @return array<string, mixed>
+     */
+    private function parseLooseJson(?string $text): array
+    {
+        $clean = trim((string) $text);
+        $clean = preg_replace('/^```(?:json)?\s*|\s*```$/', '', $clean);
+
+        $decoded = json_decode((string) $clean, true);
+
+        if (! is_array($decoded) || ! isset($decoded['meals']) || ! is_array($decoded['meals'])) {
+            Log::error('Gemini: keluaran Kondisi 1/2 tidak sesuai bentuk.', ['raw' => $text]);
+
+            throw GeminiException::invalidJson('meals tidak ditemukan');
+        }
+
+        return $decoded;
     }
 
     /**
@@ -223,7 +330,7 @@ TEXT;
 
         if (! $valid) {
             Log::error('Gemini: keluaran tidak sesuai skema.', ['raw' => $text]);
-            throw new GeminiException('Format rekomendasi tidak dikenali. Silakan coba lagi.');
+            throw GeminiException::invalidJson('keluaran tidak sesuai skema');
         }
 
         return $decoded;

@@ -174,8 +174,209 @@ class GeminiServiceTest extends TestCase
         try {
             (new GeminiService())->recommendMenu([], 'Buatkan menu', 2000, '[ID:1] Nasi');
             $this->fail('Seharusnya melempar GeminiException.');
-        } catch (GeminiException) {
+        } catch (GeminiException $e) {
+            $this->assertSame(GeminiException::CONFIG, $e->errorType);
             Http::assertNothingSent();
         }
+    }
+
+    public function test_status_429_dipetakan_ke_tipe_429(): void
+    {
+        Http::fake(['*' => Http::response(['error' => 'quota'], 429)]);
+
+        try {
+            (new GeminiService())->recommendMenu([], 'Buatkan menu', 2000, '[ID:1] Nasi');
+            $this->fail('Seharusnya melempar GeminiException.');
+        } catch (GeminiException $e) {
+            $this->assertSame(GeminiException::HTTP_429, $e->errorType);
+            $this->assertSame(429, $e->httpStatus);
+            $this->assertTrue($e->isRateLimited());
+        }
+    }
+
+    public function test_status_5xx_dipetakan_dari_status_asli(): void
+    {
+        Http::fake(['*' => Http::response(['error' => 'x'], 503)]);
+
+        try {
+            (new GeminiService())->recommendMenu([], 'Buatkan menu', 2000, '[ID:1] Nasi');
+            $this->fail('Seharusnya melempar GeminiException.');
+        } catch (GeminiException $e) {
+            $this->assertSame(GeminiException::HTTP_5XX, $e->errorType);
+            $this->assertSame(503, $e->httpStatus);
+        }
+    }
+
+    public function test_status_4xx_selain_429_dipetakan(): void
+    {
+        Http::fake(['*' => Http::response(['error' => 'x'], 400)]);
+
+        try {
+            (new GeminiService())->recommendMenu([], 'Buatkan menu', 2000, '[ID:1] Nasi');
+            $this->fail('Seharusnya melempar GeminiException.');
+        } catch (GeminiException $e) {
+            $this->assertSame(GeminiException::HTTP_4XX, $e->errorType);
+            $this->assertSame(400, $e->httpStatus);
+        }
+    }
+
+    public function test_timeout_ditandai_timeout(): void
+    {
+        Http::fake(fn () => throw new ConnectionException('cURL error 28: Operation timed out after 60001 milliseconds'));
+
+        try {
+            (new GeminiService())->recommendMenu([], 'Buatkan menu', 2000, '[ID:1] Nasi');
+            $this->fail('Seharusnya melempar GeminiException.');
+        } catch (GeminiException $e) {
+            $this->assertSame(GeminiException::TIMEOUT, $e->errorType);
+            $this->assertNull($e->httpStatus);
+        }
+    }
+
+    public function test_koneksi_putus_ditandai_jaringan(): void
+    {
+        Http::fake(fn () => throw new ConnectionException('cURL error 6: Could not resolve host'));
+
+        try {
+            (new GeminiService())->recommendMenu([], 'Buatkan menu', 2000, '[ID:1] Nasi');
+            $this->fail('Seharusnya melempar GeminiException.');
+        } catch (GeminiException $e) {
+            $this->assertSame(GeminiException::JARINGAN, $e->errorType);
+        }
+    }
+
+    public function test_keluaran_bukan_json_ditandai_json_invalid(): void
+    {
+        Http::fake([
+            '*' => Http::response([
+                'candidates' => [['content' => ['parts' => [['text' => 'ini bukan json']]]]],
+            ]),
+        ]);
+
+        try {
+            (new GeminiService())->recommendMenu([], 'Buatkan menu', 2000, '[ID:1] Nasi');
+            $this->fail('Seharusnya melempar GeminiException.');
+        } catch (GeminiException $e) {
+            $this->assertSame(GeminiException::JSON_INVALID, $e->errorType);
+        }
+    }
+
+    /**
+     * Profil P01 dari Lampiran B.
+     *
+     * @return array{gender: string, age: int, weight_kg: float, height_cm: float, activity_level: string}
+     */
+    private function profilP01(): array
+    {
+        return [
+            'gender' => 'male',
+            'age' => 22,
+            'weight_kg' => 65.0,
+            'height_cm' => 170.0,
+            'activity_level' => 'light',
+        ];
+    }
+
+    private function fakeLooseJson(): void
+    {
+        Http::fake([
+            '*' => Http::response([
+                'candidates' => [['content' => ['parts' => [[
+                    'text' => "```json\n".json_encode([
+                        'assistant_message' => 'Menu sehari.',
+                        'total_energi_kcal' => 2100,
+                        'meals' => [
+                            ['meal_time' => 'pagi', 'items' => [
+                                ['nama_bahan' => 'Nasi', 'berat_gram' => 150, 'estimasi_energi_kcal' => 270],
+                            ]],
+                            ['meal_time' => 'siang', 'items' => []],
+                            ['meal_time' => 'malam', 'items' => []],
+                        ],
+                    ])."\n```",
+                ]]]]],
+            ]),
+        ]);
+    }
+
+    public function test_kondisi_1_tanpa_tdee_dan_tanpa_skema(): void
+    {
+        $this->fakeLooseJson();
+
+        $hasil = (new GeminiService())->recommendWithoutTkpi($this->profilP01());
+
+        $this->assertSame('Menu sehari.', $hasil['assistant_message']);
+        $this->assertCount(3, $hasil['meals']);
+
+        Http::assertSent(function (Request $request) {
+            $config = $request['generationConfig'];
+            $text = $request['contents'][0]['parts'][0]['text'];
+
+            return ! array_key_exists('responseSchema', $config)
+                && ! array_key_exists('responseMimeType', $config)
+                && $config['temperature'] === 0.2
+                && $config['topP'] === 0.95
+                && $config['seed'] === 42
+                && $config['maxOutputTokens'] === 8192
+                && ! str_contains($text, 'TDEE')
+                && str_contains($text, 'laki-laki')
+                && str_contains($text, '65.00 kg');
+        });
+    }
+
+    public function test_kondisi_2_instruksi_sama_hanya_menambah_tdee(): void
+    {
+        $this->fakeLooseJson();
+
+        (new GeminiService())->recommendWithoutTkpi($this->profilP01(), 2491.62);
+
+        Http::assertSent(function (Request $request) {
+            $text = $request['contents'][0]['parts'][0]['text'];
+
+            return str_contains($text, 'TDEE): 2491.62 kkal')
+                && $request['systemInstruction']['parts'][0]['text'] === config('prompt-uji.system_instruksi');
+        });
+
+        // Instruksi sistem tidak berubah antar kondisi.
+        $this->assertStringNotContainsString('TKPI', config('prompt-uji.system_instruksi'));
+        $this->assertStringNotContainsString('ID', config('prompt-uji.system_instruksi'));
+    }
+
+    public function test_kondisi_1_dan_2_memakai_teks_sistem_yang_sama(): void
+    {
+        $this->fakeLooseJson();
+
+        (new GeminiService())->recommendWithoutTkpi($this->profilP01());
+        (new GeminiService())->recommendWithoutTkpi($this->profilP01(), 2491.62);
+
+        $sistem = Http::recorded()->map(fn (array $pair) => $pair[0]['systemInstruction']['parts'][0]['text']);
+
+        $this->assertCount(2, $sistem);
+        $this->assertSame($sistem[0], $sistem[1]);
+    }
+
+    public function test_respons_kondisi_1_tanpa_meals_ditolak(): void
+    {
+        Http::fake([
+            '*' => Http::response([
+                'candidates' => [['content' => ['parts' => [['text' => '{"assistant_message":"x"}']]]]],
+            ]),
+        ]);
+
+        try {
+            (new GeminiService())->recommendWithoutTkpi($this->profilP01());
+            $this->fail('Seharusnya melempar GeminiException.');
+        } catch (GeminiException $e) {
+            $this->assertSame(GeminiException::JSON_INVALID, $e->errorType);
+        }
+    }
+
+    public function test_respons_mentah_terakhir_tersedia_untuk_arsip(): void
+    {
+        $this->fakeLooseJson();
+
+        $service = new GeminiService();
+        $service->recommendWithoutTkpi($this->profilP01());
+
+        $this->assertStringContainsString('assistant_message', (string) $service->lastRawResponse());
     }
 }
