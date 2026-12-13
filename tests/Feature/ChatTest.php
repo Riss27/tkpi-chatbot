@@ -6,6 +6,7 @@ use App\Models\ChatMessage;
 use App\Models\MealRecommendation;
 use App\Models\TkpiFood;
 use App\Models\UserProfile;
+use App\Services\MenuValidationService;
 use Database\Seeders\TkpiFoodSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
@@ -392,6 +393,30 @@ class ChatTest extends TestCase
             (float) $recommendation->initial_ccr_percent,
             (float) $recommendation->ccr_percent,
         );
+    }
+
+    public function test_penghitung_retry_service_terbaca_setelah_permintaan(): void
+    {
+        $this->profile();
+
+        // Instance yang sama dipakai controller, sehingga command pengujian
+        // dapat membaca pemecahan retry tanpa kolom basis data baru.
+        $service = new MenuValidationService();
+        $this->app->instance(MenuValidationService::class, $service);
+
+        Http::fakeSequence()
+            ->push($this->geminiBody('recommendation', $this->validMeals(scale: 0.5)))
+            ->push($this->geminiBody('recommendation', $this->validMeals()))
+            ->whenEmpty(Http::response([], 500));
+
+        $this->actingAsVisitor()
+            ->post('/chat', ['message' => 'Buatkan menu satu hari'])
+            ->assertRedirect('/chat');
+
+        $this->assertSame(0, $service->idRetryCount());
+        $this->assertSame(1, $service->ccrRetryCount());
+        $this->assertSame(1, $service->totalRetries());
+        $this->assertSame(1, MealRecommendation::sole()->retry_count);
     }
 
     public function test_ccr_awal_sama_dengan_ccr_akhir_bila_tanpa_retry(): void
