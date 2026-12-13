@@ -10,6 +10,7 @@ use App\Models\MealRecommendation;
 use App\Models\TkpiFood;
 use App\Models\UserProfile;
 use App\Services\GeminiService;
+use App\Services\MenuValidationService;
 use App\Services\RagService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -21,17 +22,24 @@ use Inertia\Response;
 use Throwable;
 
 /**
- * Alur UC-02 Prototipe 1: profil -> kandidat TKPI (SQL RAG) -> Gemini
- * (Structured Output) -> simpan -> tampilkan.
+ * Alur UC-02 dengan validasi penuh (Prototipe 2):
+ * profil -> kandidat TKPI -> Gemini -> validasi ID -> hitung ulang -> CCR.
  *
- * Validasi ID pangan dan hitung ulang energi belum ada di sini; keduanya
- * bagian Prototipe 2 (MenuValidationService).
+ * Angka yang disimpan dan ditampilkan selalu hasil hitung backend. Klaim
+ * model hanya dicatat pada llm_claimed_energy_kcal untuk audit.
  */
 class ChatController extends Controller
 {
+    /**
+     * Batas keras jumlah panggilan Gemini per permintaan.
+     * 1 permintaan awal + 2 retry ID + 1 retry CCR = 4.
+     */
+    private const MAX_ATTEMPTS = 4;
+
     public function __construct(
         private readonly RagService $ragService,
         private readonly GeminiService $geminiService,
+        private readonly MenuValidationService $validationService,
     ) {}
 
     /**
@@ -60,6 +68,7 @@ class ChatController extends Controller
                     'energy_diff_kcal' => (float) $message->mealRecommendation->energy_diff_kcal,
                     'ccr_percent' => (float) $message->mealRecommendation->ccr_percent,
                     'is_compliant' => $message->mealRecommendation->is_compliant,
+                    'retry_count' => $message->mealRecommendation->retry_count,
                     'meals' => $message->mealRecommendation->items
                         ->groupBy('meal_time')
                         ->map(fn ($items, $mealTime) => [
@@ -76,7 +85,7 @@ class ChatController extends Controller
     }
 
     /**
-     * Proses satu permintaan rekomendasi menu.
+     * Proses satu permintaan rekomendasi menu sampai lolos validasi.
      */
     public function store(SendChatMessageRequest $request): RedirectResponse
     {
@@ -108,118 +117,157 @@ class ChatController extends Controller
 
         $session->messages()->create(['role' => 'user', 'content' => $userMessage]);
 
-        $candidates = $this->ragService->retrieve((float) $profile->tdee_kcal);
+        $tdee = (float) $profile->tdee_kcal;
+        $candidates = $this->ragService->retrieve($tdee);
         $context = $this->ragService->buildContext($candidates);
+        $candidateIds = $candidates->pluck('id')->map(fn ($id) => (int) $id)->all();
+        $foodsById = $candidates->keyBy('id');
 
-        try {
-            $result = $this->geminiService->recommendMenu(
-                history: $history,
-                userMessage: $userMessage,
-                tdeeKcal: (float) $profile->tdee_kcal,
-                context: $context,
-            );
-        } catch (GeminiException $e) {
-            // NFR-04: kegagalan API ditangani, tidak ada balasan asisten palsu.
-            Log::warning('Chat Gemini gagal: '.$e->getMessage(), ['profile_id' => $profile->id]);
+        $correction = null;
+        $idRetries = 0;
+        $ccrRetries = 0;
+        $attempt = 0;
 
-            return back()->with('error', $e->getMessage());
+        while ($attempt < self::MAX_ATTEMPTS) {
+            $attempt++;
+
+            try {
+                $result = $this->geminiService->recommendMenu(
+                    history: $history,
+                    userMessage: $userMessage,
+                    tdeeKcal: $tdee,
+                    context: $context,
+                    correction: $correction,
+                );
+            } catch (GeminiException $e) {
+                // NFR-04: kegagalan API tidak di-retry, langsung ditangani.
+                Log::warning('Chat Gemini gagal: '.$e->getMessage(), ['profile_id' => $profile->id]);
+
+                return back()->with('error', $e->getMessage());
+            }
+
+            // Penolakan sopan / penjelasan: tidak ada kartu menu, selesai.
+            if ($result['response_type'] !== 'recommendation') {
+                $session->messages()->create([
+                    'role' => 'assistant',
+                    'content' => $result['assistant_message'],
+                ]);
+
+                return redirect()->route('chat.index');
+            }
+
+            $structure = $this->validationService->validateStructureAndIds($result['meals'], $candidateIds);
+
+            if (! $structure['valid']) {
+                if ($idRetries >= MenuValidationService::MAX_ID_RETRIES) {
+                    $this->logRejectedResponse($profile, $structure, $attempt);
+
+                    return back()->with(
+                        'error',
+                        'Menu tidak dapat disusun karena model tidak menghasilkan bahan pangan yang valid. Silakan coba lagi.',
+                    );
+                }
+
+                $idRetries++;
+                $correction = $this->validationService->buildIdFeedback($structure);
+
+                continue;
+            }
+
+            $calculated = $this->validationService->recalculate($result['meals'], $foodsById);
+            $compliance = $this->validationService->computeCcr($calculated['total_kcal'], $tdee);
+
+            // Toleransi terlampaui: satu kesempatan memperbaiki gramasi.
+            if (! $compliance['is_compliant'] && $ccrRetries < MenuValidationService::MAX_CCR_RETRIES) {
+                $ccrRetries++;
+                $correction = $this->validationService->buildCcrFeedback(
+                    $calculated['total_kcal'],
+                    $tdee,
+                    $compliance['ccr_percent'],
+                );
+
+                continue;
+            }
+
+            try {
+                $this->persistReply($session, $profile, $result, $calculated, $compliance, $idRetries + $ccrRetries);
+            } catch (Throwable $e) {
+                Log::error('Chat: penyimpanan menu gagal.', [
+                    'profile_id' => $profile->id,
+                    'exception' => $e->getMessage(),
+                ]);
+
+                return back()->with('error', 'Menu tidak dapat disimpan. Silakan coba lagi.');
+            }
+
+            // CCR tetap di luar toleransi setelah retry: menu tetap disimpan
+            // dan ditampilkan dengan penanda (SR-09).
+            return redirect()->route('chat.index');
         }
 
-        try {
-            $this->persistReply($session, $profile, $result);
-        } catch (Throwable $e) {
-            // Prototipe 1 tidak memeriksa tkpi_food_id. Bila model mengarang ID,
-            // foreign key menolak dan seluruh balasan dibatalkan (rollback).
-            // Kejadian ini dicatat sebagai temuan untuk Bab 5.
-            $this->logPersistFailure($e, $result, $profile);
+        Log::warning('Chat: batas percobaan habis.', ['profile_id' => $profile->id]);
 
-            return back()->with('error', 'Menu tidak dapat disimpan. Silakan coba lagi.');
-        }
-
-        return redirect()->route('chat.index');
+        return back()->with('error', 'Menu tidak dapat disusun setelah beberapa percobaan. Silakan coba lagi.');
     }
 
     /**
-     * Simpan balasan asisten; kartu menu hanya dibuat bila tipenya rekomendasi.
+     * Simpan balasan asisten dan (bila ada) kartu menu tervalidasi.
      *
-     * Prototipe 1: seluruh angka energi berasal dari estimasi Gemini.
-     * Nilai ini sementara dan akan diganti hasil hitung ulang TKPI pada
-     * Prototipe 2 (MenuValidationService).
+     * `calculated_energy_kcal` berasal dari perhitungan backend, sedangkan
+     * `llm_claimed_energy_kcal` hanya untuk audit deviasi.
      *
      * @param  array{response_type: string, assistant_message: string, meals: array<int, mixed>}  $result
+     * @param  array{items: array<int, array<string, mixed>>, total_kcal: float}  $calculated
+     * @param  array{energy_diff_kcal: float, ccr_percent: float, is_compliant: bool}  $compliance
      */
-    private function persistReply(ChatSession $session, UserProfile $profile, array $result): void
-    {
-        DB::transaction(function () use ($session, $profile, $result) {
+    private function persistReply(
+        ChatSession $session,
+        UserProfile $profile,
+        array $result,
+        array $calculated,
+        array $compliance,
+        int $retryCount,
+    ): void {
+        DB::transaction(function () use ($session, $profile, $result, $calculated, $compliance, $retryCount) {
             $assistantMessage = $session->messages()->create([
                 'role' => 'assistant',
                 'content' => $result['assistant_message'],
             ]);
 
-            // response_type "explanation": tidak ada kartu menu, sesuai
-            // kardinalitas 1:0..1 pada Tabel 4.8.
-            if ($result['response_type'] !== 'recommendation') {
-                return;
-            }
-
-            $items = collect($result['meals'])
-                ->flatMap(fn (array $meal) => collect($meal['items'] ?? [])
-                    ->map(fn (array $item) => [
-                        'tkpi_food_id' => (int) $item['tkpi_food_id'],
-                        'meal_time' => $meal['meal_time'],
-                        'portion_gram' => (float) $item['portion_gram'],
-                        'llm_claimed_energy_kcal' => (float) $item['estimated_energy_kcal'],
-                        // Prototipe 1: sementara, diganti hasil hitung ulang
-                        // TKPI (portion_gram / 100 * energy_kcal) di Prototipe 2.
-                        'calculated_energy_kcal' => (float) $item['estimated_energy_kcal'],
-                    ]));
-
-            $totalEnergy = (float) $items->sum('llm_claimed_energy_kcal');
-            $targetTdee = (float) $profile->tdee_kcal;
-            // Rumus (4.6) Bab 4. Nilainya indikatif karena totalnya masih
-            // estimasi LLM, bukan hasil hitung ulang TKPI.
-            $ccr = $targetTdee > 0
-                ? max(0, (1 - abs($targetTdee - $totalEnergy) / $targetTdee) * 100)
-                : 0.0;
-
             $recommendation = MealRecommendation::create([
                 'chat_message_id' => $assistantMessage->id,
                 'user_profile_id' => $profile->id,
-                'target_tdee_kcal' => $targetTdee,
-                'total_energy_kcal' => $totalEnergy,
-                'energy_diff_kcal' => $totalEnergy - $targetTdee,
-                'ccr_percent' => round($ccr, 2),
-                'is_compliant' => $ccr >= 90,
-                'retry_count' => 0,
+                'target_tdee_kcal' => (float) $profile->tdee_kcal,
+                'total_energy_kcal' => $calculated['total_kcal'],
+                'energy_diff_kcal' => $compliance['energy_diff_kcal'],
+                'ccr_percent' => $compliance['ccr_percent'],
+                'is_compliant' => $compliance['is_compliant'],
+                'retry_count' => $retryCount,
             ]);
 
-            $recommendation->items()->createMany($items->all());
+            $recommendation->items()->createMany($calculated['items']);
         });
     }
 
     /**
-     * Catat kegagalan penyimpanan beserta statistik ID pangan.
+     * Catat respons yang ditolak setelah retry ID habis.
      *
-     * Jumlah ID tidak dikenal dihitung di sini semata untuk bukti empiris
-     * "temuan Prototipe 1" pada Bab 5, bukan sebagai validasi alur.
+     * Statistik ini menjadi bahan metrik "keberadaan pangan" (Persamaan 2.4)
+     * pada Bab 5.
      *
-     * @param  array{meals: array<int, mixed>}  $result
+     * @param  array<string, mixed>  $structure
      */
-    private function logPersistFailure(Throwable $e, array $result, UserProfile $profile): void
+    private function logRejectedResponse(UserProfile $profile, array $structure, int $attempts): void
     {
-        $ids = collect($result['meals'] ?? [])
-            ->flatMap(fn (array $meal) => collect($meal['items'] ?? [])->pluck('tkpi_food_id'))
-            ->map(fn ($id) => (int) $id)
-            ->values();
-
-        $knownCount = TkpiFood::whereIn('id', $ids->unique())->count();
-
-        Log::warning('Chat: penyimpanan menu gagal.', [
+        Log::warning('Chat: respons ditolak setelah retry ID habis.', [
             'profile_id' => $profile->id,
-            'exception' => $e->getMessage(),
-            'tkpi_food_ids' => $ids->all(),
-            'total_ids' => $ids->count(),
-            'unknown_ids' => $ids->unique()->count() - $knownCount,
+            'attempts' => $attempts,
+            'total_ids' => $structure['total_ids'],
+            'unknown_ids' => $structure['unknown_ids'],
+            'outside_candidate_ids' => $structure['outside_candidate_ids'],
+            'missing_meal_times' => $structure['missing_meal_times'],
+            'short_meals' => $structure['short_meals'],
+            'invalid_portions' => count($structure['invalid_portions']),
         ]);
     }
 
@@ -229,8 +277,7 @@ class ChatController extends Controller
     }
 
     /**
-     * Sesi aktif milik profil. Pada Prototipe 1 satu profil memakai satu sesi;
-     * pengelolaan banyak sesi (UC-04) baru dibangun pada fase berikutnya.
+     * Sesi aktif milik profil. Pengelolaan banyak sesi (UC-04) menyusul.
      */
     private function currentSession(UserProfile $profile, ?string $firstMessage = null): ChatSession
     {

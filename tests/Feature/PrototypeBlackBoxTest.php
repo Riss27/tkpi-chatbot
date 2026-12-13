@@ -8,17 +8,21 @@ use App\Models\UserProfile;
 use Database\Seeders\TkpiFoodSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
 /**
- * Pengujian black-box Prototipe 1 (Tahap 6 Bab 3): memastikan alur dari
- * formulir profil sampai kartu menu benar-benar tersambung, dan format
- * keluaran yang disimpan sesuai kontrak.
+ * Pengujian black-box Prototipe 2 (Tahap 6 Bab 3): memastikan alur dari
+ * formulir profil sampai kartu menu tervalidasi benar-benar tersambung, dan
+ * format keluaran yang disimpan sesuai kontrak.
  */
 class PrototypeBlackBoxTest extends TestCase
 {
     use RefreshDatabase;
+
+    /** TDEE hasil formulir pada tes ini (perempuan, 30 th, 55 kg, 160 cm, ringan). */
+    private const TDEE = 1920.45;
 
     protected function setUp(): void
     {
@@ -26,28 +30,37 @@ class PrototypeBlackBoxTest extends TestCase
 
         $this->seed(TkpiFoodSeeder::class);
         config(['services.gemini.key' => 'kunci-uji']);
+        $this->fakeCandidates($this->foods()->pluck('id')->map(fn ($id) => (int) $id)->all());
     }
 
     /**
+     * @return Collection<int, TkpiFood>
+     */
+    private function foods(): Collection
+    {
+        return TkpiFood::query()->orderBy('id')->limit(6)->get();
+    }
+
+    /**
+     * Menu tiga waktu makan dengan gramasi yang mendekati target TDEE.
+     *
      * @return array<int, array<string, mixed>>
      */
     private function mealsPayload(): array
     {
-        $ids = TkpiFood::query()->limit(6)->pluck('id');
+        $foods = $this->foods();
+        $perItem = self::TDEE / $foods->count();
+
+        $items = $foods->map(fn (TkpiFood $food) => [
+            'tkpi_food_id' => (int) $food->id,
+            'portion_gram' => round($perItem / (float) $food->energy_kcal * 100, 2),
+            'estimated_energy_kcal' => 1,
+        ])->values()->all();
 
         return [
-            ['meal_time' => 'pagi', 'items' => [
-                ['tkpi_food_id' => $ids[0], 'portion_gram' => 150, 'estimated_energy_kcal' => 270],
-                ['tkpi_food_id' => $ids[1], 'portion_gram' => 100, 'estimated_energy_kcal' => 120],
-            ]],
-            ['meal_time' => 'siang', 'items' => [
-                ['tkpi_food_id' => $ids[2], 'portion_gram' => 200, 'estimated_energy_kcal' => 400],
-                ['tkpi_food_id' => $ids[3], 'portion_gram' => 100, 'estimated_energy_kcal' => 180],
-            ]],
-            ['meal_time' => 'malam', 'items' => [
-                ['tkpi_food_id' => $ids[4], 'portion_gram' => 200, 'estimated_energy_kcal' => 360],
-                ['tkpi_food_id' => $ids[5], 'portion_gram' => 100, 'estimated_energy_kcal' => 150],
-            ]],
+            ['meal_time' => 'pagi', 'items' => [$items[0], $items[1]]],
+            ['meal_time' => 'siang', 'items' => [$items[2], $items[3]]],
+            ['meal_time' => 'malam', 'items' => [$items[4], $items[5]]],
         ];
     }
 
@@ -78,9 +91,10 @@ class PrototypeBlackBoxTest extends TestCase
         ])->assertRedirect('/chat');
 
         $profile = UserProfile::sole();
-        $this->assertSame(1920.45, (float) $profile->tdee_kcal);
+        $this->assertSame(self::TDEE, (float) $profile->tdee_kcal);
 
         // Tahap 2: permintaan menu dengan respons model yang sudah dipalsukan.
+        $meals = $this->mealsPayload();
         $this->fakeRecommendation();
         $this->post('/chat', ['message' => 'Buatkan menu satu hari'])->assertRedirect('/chat');
 
@@ -90,10 +104,22 @@ class PrototypeBlackBoxTest extends TestCase
 
         $this->assertCount(3, $recommendation['meals']);
         $this->assertSame(['pagi', 'siang', 'malam'], array_column($recommendation['meals'], 'meal_time'));
-        $this->assertSame(1480.0, $recommendation['total_energy_kcal']);
-        // Selisih: 1480 - 1920.45; CCR masih dari estimasi model (Prototipe 1).
-        $this->assertEqualsWithDelta(-440.45, $recommendation['energy_diff_kcal'], 0.01);
-        $this->assertFalse($recommendation['is_compliant']);
+
+        // Angka yang tampil berasal dari hitung ulang TKPI, bukan klaim model.
+        $foods = $this->foods()->keyBy('id');
+        $expected = 0.0;
+        foreach ($meals as $meal) {
+            foreach ($meal['items'] as $item) {
+                $expected += round($item['portion_gram'] / 100 * (float) $foods[$item['tkpi_food_id']]->energy_kcal, 2);
+            }
+        }
+        $expected = round($expected, 2);
+
+        $this->assertEqualsWithDelta($expected, $recommendation['total_energy_kcal'], 0.01);
+        $this->assertEqualsWithDelta($expected - self::TDEE, $recommendation['energy_diff_kcal'], 0.01);
+        $this->assertSame(0, $recommendation['retry_count']);
+        $this->assertGreaterThanOrEqual(90.0, $recommendation['ccr_percent']);
+        $this->assertTrue($recommendation['is_compliant']);
 
         $this->assertSame(6, MealRecommendation::sole()->items()->count());
     }

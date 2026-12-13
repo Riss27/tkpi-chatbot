@@ -45,11 +45,12 @@ class GeminiService
      * @param  string  $userMessage  Permintaan terbaru pengguna.
      * @param  float  $tdeeKcal  Target energi harian hasil hitung backend.
      * @param  string  $context  Daftar kandidat pangan dari RagService.
+     * @param  string|null  $correction  Umpan balik korektif saat auto-retry; null pada permintaan pertama.
      * @return array{response_type: string, assistant_message: string, meals: array<int, array{meal_time: string, items: array<int, array{tkpi_food_id: int, portion_gram: float, estimated_energy_kcal: float}>}>}
      *
      * @throws GeminiException
      */
-    public function recommendMenu(array $history, string $userMessage, float $tdeeKcal, string $context): array
+    public function recommendMenu(array $history, string $userMessage, float $tdeeKcal, string $context, ?string $correction = null): array
     {
         $apiKey = config('services.gemini.key');
         if (blank($apiKey)) {
@@ -60,7 +61,7 @@ class GeminiService
             'systemInstruction' => [
                 'parts' => [['text' => $this->systemInstruction()]],
             ],
-            'contents' => $this->contents($history, $userMessage, $tdeeKcal, $context),
+            'contents' => $this->contents($history, $userMessage, $tdeeKcal, $context, $correction),
             'generationConfig' => [
                 'temperature' => self::TEMPERATURE,
                 'topP' => self::TOP_P,
@@ -126,7 +127,7 @@ TEXT;
      * @param  array<int, array{role: string, content: string}>  $history
      * @return array<int, array{role: string, parts: array<int, array{text: string}>}>
      */
-    private function contents(array $history, string $userMessage, float $tdeeKcal, string $context): array
+    private function contents(array $history, string $userMessage, float $tdeeKcal, string $context, ?string $correction): array
     {
         $contents = [];
 
@@ -138,13 +139,19 @@ TEXT;
             ];
         }
 
+        $text = "Target energi harian (TDEE): ".number_format($tdeeKcal, 2, '.', '')." kkal\n\n"
+            ."Kandidat pangan TKPI yang boleh dipakai:\n{$context}\n\n"
+            ."Permintaan pengguna:\n{$userMessage}";
+
+        // Auto-retry: hasil sebelumnya ditolak sistem, jadi model menerima
+        // daftar kesalahan konkret sebelum menyusun ulang jawabannya.
+        if ($correction !== null) {
+            $text .= "\n\nKoreksi wajib dari sistem:\n{$correction}";
+        }
+
         $contents[] = [
             'role' => 'user',
-            'parts' => [[
-                'text' => "Target energi harian (TDEE): ".number_format($tdeeKcal, 2, '.', '')." kkal\n\n"
-                    ."Kandidat pangan TKPI yang boleh dipakai:\n{$context}\n\n"
-                    ."Permintaan pengguna:\n{$userMessage}",
-            ]],
+            'parts' => [['text' => $text]],
         ];
 
         return $contents;
