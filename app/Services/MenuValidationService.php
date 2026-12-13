@@ -38,6 +38,11 @@ class MenuValidationService
      */
     private ?float $initialCcrPercent = null;
 
+    /** Jumlah retry ID dan retry CCR pada eksekusi berjalan. */
+    private int $idRetryCount = 0;
+
+    private int $ccrRetryCount = 0;
+
     /**
      * Mulai eksekusi baru. Wajib dipanggil sekali per permintaan/eksekusi agar
      * CCR percobaan pertama tidak terbawa dari eksekusi sebelumnya (mis. pada
@@ -46,12 +51,56 @@ class MenuValidationService
     public function resetRun(): void
     {
         $this->initialCcrPercent = null;
+        $this->idRetryCount = 0;
+        $this->ccrRetryCount = 0;
     }
 
     /** CCR percobaan pertama pada eksekusi berjalan; null bila belum ada. */
     public function initialCcrPercent(): ?float
     {
         return $this->initialCcrPercent;
+    }
+
+    /**
+     * Penghitung retry disimpan di layanan, bukan di kolom basis data, agar
+     * pemecahan retry ID dan retry CCR dapat dilaporkan per eksekusi tanpa
+     * menambah skema Tabel 4.13.
+     */
+    public function idRetryCount(): int
+    {
+        return $this->idRetryCount;
+    }
+
+    public function ccrRetryCount(): int
+    {
+        return $this->ccrRetryCount;
+    }
+
+    public function totalRetries(): int
+    {
+        return $this->idRetryCount + $this->ccrRetryCount;
+    }
+
+    /** Masih boleh retry karena ID tidak valid? */
+    public function canRetryIds(): bool
+    {
+        return $this->idRetryCount < self::MAX_ID_RETRIES;
+    }
+
+    /** Masih boleh retry karena CCR di bawah ambang? */
+    public function canRetryCcr(): bool
+    {
+        return $this->ccrRetryCount < self::MAX_CCR_RETRIES;
+    }
+
+    public function recordIdRetry(): void
+    {
+        $this->idRetryCount++;
+    }
+
+    public function recordCcrRetry(): void
+    {
+        $this->ccrRetryCount++;
     }
 
     /**

@@ -154,8 +154,6 @@ class ChatController extends Controller
         $foodsById = $candidates->keyBy('id');
 
         $correction = null;
-        $idRetries = 0;
-        $ccrRetries = 0;
         $attempt = 0;
 
         // CCR awal dihitung dari percobaan pertama, jadi catatan eksekusi
@@ -194,7 +192,7 @@ class ChatController extends Controller
             $structure = $this->validationService->validateStructureAndIds($result['meals'], $candidateIds);
 
             if (! $structure['valid']) {
-                if ($idRetries >= MenuValidationService::MAX_ID_RETRIES) {
+                if (! $this->validationService->canRetryIds()) {
                     $this->logRejectedResponse($profile, $structure, $attempt);
 
                     return back()->with(
@@ -203,7 +201,7 @@ class ChatController extends Controller
                     );
                 }
 
-                $idRetries++;
+                $this->validationService->recordIdRetry();
                 $correction = $this->validationService->buildIdFeedback($structure);
 
                 continue;
@@ -213,8 +211,8 @@ class ChatController extends Controller
             $compliance = $this->validationService->computeCcr($calculated['total_kcal'], $tdee);
 
             // Toleransi terlampaui: satu kesempatan memperbaiki gramasi.
-            if (! $compliance['is_compliant'] && $ccrRetries < MenuValidationService::MAX_CCR_RETRIES) {
-                $ccrRetries++;
+            if (! $compliance['is_compliant'] && $this->validationService->canRetryCcr()) {
+                $this->validationService->recordCcrRetry();
                 $correction = $this->validationService->buildCcrFeedback(
                     $calculated['total_kcal'],
                     $tdee,
@@ -225,7 +223,7 @@ class ChatController extends Controller
             }
 
             try {
-                $this->persistReply($session, $profile, $result, $calculated, $compliance, $idRetries + $ccrRetries);
+                $this->persistReply($session, $profile, $result, $calculated, $compliance, $this->validationService->totalRetries());
             } catch (Throwable $e) {
                 Log::error('Chat: penyimpanan menu gagal.', [
                     'profile_id' => $profile->id,

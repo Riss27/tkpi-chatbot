@@ -219,4 +219,28 @@ class MenuValidationServiceTest extends TestCase
 
         $this->assertNull($this->service->initialCcrPercent());
     }
+
+    public function test_penghitung_retry_id_dan_ccr_dipisah_dan_dibatasi(): void
+    {
+        $this->service->resetRun();
+
+        $this->assertSame(0, $this->service->idRetryCount());
+        $this->assertSame(0, $this->service->ccrRetryCount());
+
+        $this->service->recordIdRetry();
+        $this->service->recordIdRetry();
+        $this->assertSame(2, $this->service->idRetryCount());
+        $this->assertFalse($this->service->canRetryIds(), 'Batas 2 retry ID harus berhenti di dua.');
+
+        $this->service->recordCcrRetry();
+        $this->assertSame(1, $this->service->ccrRetryCount());
+        $this->assertFalse($this->service->canRetryCcr(), 'Batas 1 retry CCR harus berhenti di satu.');
+
+        $this->assertSame(3, $this->service->totalRetries());
+
+        $this->service->resetRun();
+        $this->assertSame(0, $this->service->totalRetries());
+        $this->assertTrue($this->service->canRetryIds());
+        $this->assertTrue($this->service->canRetryCcr());
+    }
 }
