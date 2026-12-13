@@ -7,13 +7,13 @@ use App\Http\Requests\SendChatMessageRequest;
 use App\Models\ChatMessage;
 use App\Models\ChatSession;
 use App\Models\MealRecommendation;
-use App\Models\TkpiFood;
 use App\Models\UserProfile;
 use App\Services\GeminiService;
 use App\Services\MenuValidationService;
 use App\Services\RagService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
@@ -22,8 +22,7 @@ use Inertia\Response;
 use Throwable;
 
 /**
- * Alur UC-02 dengan validasi penuh (Prototipe 2):
- * profil -> kandidat TKPI -> Gemini -> validasi ID -> hitung ulang -> CCR.
+ * Alur UC-02 (rekomendasi menu) dan UC-04 (riwayat sesi) pada Prototipe 2.
  *
  * Angka yang disimpan dan ditampilkan selalu hasil hitung backend. Klaim
  * model hanya dicatat pada llm_claimed_energy_kcal untuk audit.
@@ -36,6 +35,12 @@ class ChatController extends Controller
      */
     private const MAX_ATTEMPTS = 4;
 
+    /** Kunci Laravel session untuk sesi obrolan yang sedang dibuka. */
+    private const ACTIVE_SESSION_KEY = 'chat_session_id';
+
+    /** Penanda "percakapan baru" yang belum punya baris di basis data. */
+    private const NEW_SESSION = 0;
+
     public function __construct(
         private readonly RagService $ragService,
         private readonly GeminiService $geminiService,
@@ -43,45 +48,69 @@ class ChatController extends Controller
     ) {}
 
     /**
-     * Tampilkan halaman chatbot beserta riwayat sesi aktif.
+     * Tampilkan halaman chatbot: daftar sesi milik token aktif, sesi yang
+     * dipilih, dan seluruh pesannya.
+     *
+     * `?baru=1` menandakan percakapan baru yang belum punya baris di basis
+     * data; barisnya dibuat saat pesan pertama dikirim agar tidak ada sesi
+     * kosong yang menumpuk di riwayat.
      */
     public function index(Request $request): Response
     {
         $profile = $this->currentProfile($request);
-        $session = $profile ? $this->currentSession($profile) : null;
 
-        $messages = $session
-            ? $session->messages()->with('mealRecommendation.items.tkpiFood')->orderBy('id')->get()
+        $sessions = $profile
+            ? $profile->chatSessions()
+                ->withCount('messages')
+                ->orderByDesc('updated_at')
+                ->orderByDesc('id')
+                ->get()
+            : collect();
+
+        $active = $profile ? $this->activeSession($request, $profile) : null;
+
+        // Eager loading dipakai agar daftar pesan beserta kartu menu tidak
+        // memicu kueri per pesan (N+1).
+        $messages = $active
+            ? $active->messages()
+                ->with('mealRecommendation.items.tkpiFood')
+                ->orderBy('id')
+                ->get()
             : collect();
 
         return Inertia::render('ChatPage', [
             'hasProfile' => $profile !== null,
-            'sessionTitle' => $session?->title,
-            'messages' => $messages->map(fn (ChatMessage $message) => [
-                'id' => $message->id,
-                'role' => $message->role,
-                'content' => $message->content,
-                'created_at' => $message->created_at?->toIso8601String(),
-                'recommendation' => $message->mealRecommendation ? [
-                    'target_tdee_kcal' => (float) $message->mealRecommendation->target_tdee_kcal,
-                    'total_energy_kcal' => (float) $message->mealRecommendation->total_energy_kcal,
-                    'energy_diff_kcal' => (float) $message->mealRecommendation->energy_diff_kcal,
-                    'ccr_percent' => (float) $message->mealRecommendation->ccr_percent,
-                    'is_compliant' => $message->mealRecommendation->is_compliant,
-                    'retry_count' => $message->mealRecommendation->retry_count,
-                    'meals' => $message->mealRecommendation->items
-                        ->groupBy('meal_time')
-                        ->map(fn ($items, $mealTime) => [
-                            'meal_time' => $mealTime,
-                            'items' => $items->map(fn ($item) => [
-                                'food_name' => $item->tkpiFood->food_name,
-                                'portion_gram' => (float) $item->portion_gram,
-                                'energy_kcal' => (float) $item->calculated_energy_kcal,
-                            ])->values(),
-                        ])->values(),
-                ] : null,
+            'sessionTitle' => $active?->title,
+            'activeSessionId' => $active?->id,
+            'sessions' => $sessions->map(fn (ChatSession $session) => [
+                'id' => $session->id,
+                'title' => $session->title,
+                'messages_count' => (int) $session->messages_count,
+                'updated_at' => $session->updated_at?->toIso8601String(),
             ])->values(),
+            'messages' => $this->presentMessages($messages),
         ]);
+    }
+
+    /**
+     * Buka satu sesi riwayat. Kepemilikan diverifikasi lewat profil dan token
+     * sesi; sesi milik pengunjung lain ditolak 403.
+     */
+    public function show(Request $request, ChatSession $chatSession): RedirectResponse
+    {
+        $profile = $this->currentProfile($request);
+
+        if (! $profile) {
+            return redirect()
+                ->route('profile.show')
+                ->with('error', 'Lengkapi profil terlebih dahulu untuk membuka riwayat sesi.');
+        }
+
+        abort_unless($this->ownsSession($profile, $chatSession), 403);
+
+        $request->session()->put(self::ACTIVE_SESSION_KEY, $chatSession->id);
+
+        return redirect()->route('chat.index');
     }
 
     /**
@@ -99,7 +128,7 @@ class ChatController extends Controller
         }
 
         $userMessage = $request->validated('message');
-        $session = $this->currentSession($profile, $userMessage);
+        $session = $this->sessionForWrite($request, $profile, $userMessage);
 
         // Sliding window diambil SEBELUM pesan terbaru disimpan, lalu pesan
         // terbaru dikirim terpisah sebagai blok keempat agar tidak dobel.
@@ -116,6 +145,7 @@ class ChatController extends Controller
             ->all();
 
         $session->messages()->create(['role' => 'user', 'content' => $userMessage]);
+        $session->touch();
 
         $tdee = (float) $profile->tdee_kcal;
         $candidates = $this->ragService->retrieve($tdee);
@@ -152,6 +182,7 @@ class ChatController extends Controller
                     'role' => 'assistant',
                     'content' => $result['assistant_message'],
                 ]);
+                $session->touch();
 
                 return redirect()->route('chat.index');
             }
@@ -246,6 +277,7 @@ class ChatController extends Controller
             ]);
 
             $recommendation->items()->createMany($calculated['items']);
+            $session->touch();
         });
     }
 
@@ -277,16 +309,110 @@ class ChatController extends Controller
     }
 
     /**
-     * Sesi aktif milik profil. Pengelolaan banyak sesi (UC-04) menyusul.
+     * Sesi yang sedang dibuka pengguna.
+     *
+     * Urutan penentuan: `?baru=1` (sengaja kosong), sesi tersimpan di Laravel
+     * session, lalu sesi terbaru milik profil. Sesi milik pengunjung lain
+     * tidak pernah dipilih walau ID-nya tersimpan.
      */
-    private function currentSession(UserProfile $profile, ?string $firstMessage = null): ChatSession
+    private function activeSession(Request $request, UserProfile $profile): ?ChatSession
     {
-        return $profile->chatSessions()->firstOrCreate(
-            ['user_profile_id' => $profile->id],
-            [
-                'session_token' => $profile->session_token,
-                'title' => Str::limit($firstMessage ?? 'Sesi rekomendasi menu', 60),
-            ],
-        );
+        if ($request->boolean('baru')) {
+            $request->session()->put(self::ACTIVE_SESSION_KEY, self::NEW_SESSION);
+
+            return null;
+        }
+
+        $storedId = $request->session()->get(self::ACTIVE_SESSION_KEY);
+
+        // Penanda percakapan baru: tetap kosong sampai pesan pertama dikirim.
+        if ($storedId !== null && (int) $storedId === self::NEW_SESSION) {
+            return null;
+        }
+
+        if ($storedId) {
+            $session = $profile->chatSessions()->whereKey($storedId)->first();
+
+            if ($session) {
+                return $session;
+            }
+        }
+
+        $latest = $profile->chatSessions()
+            ->orderByDesc('updated_at')
+            ->orderByDesc('id')
+            ->first();
+
+        if ($latest) {
+            $request->session()->put(self::ACTIVE_SESSION_KEY, $latest->id);
+        }
+
+        return $latest;
+    }
+
+    /**
+     * Sesi tujuan penyimpanan pesan. Bila belum ada sesi aktif, satu sesi
+     * baru dibuat dengan judul dari pesan pertama pengguna.
+     */
+    private function sessionForWrite(Request $request, UserProfile $profile, string $firstMessage): ChatSession
+    {
+        $storedId = $request->session()->get(self::ACTIVE_SESSION_KEY);
+
+        if ($storedId !== null && (int) $storedId !== self::NEW_SESSION) {
+            $session = $profile->chatSessions()->whereKey($storedId)->first();
+
+            if ($session) {
+                return $session;
+            }
+        }
+
+        $session = $profile->chatSessions()->create([
+            'session_token' => $profile->session_token,
+            'title' => Str::limit($firstMessage, 60),
+        ]);
+
+        $request->session()->put(self::ACTIVE_SESSION_KEY, $session->id);
+
+        return $session;
+    }
+
+    private function ownsSession(UserProfile $profile, ChatSession $chatSession): bool
+    {
+        return $chatSession->user_profile_id === $profile->id
+            && hash_equals((string) $chatSession->session_token, (string) $profile->session_token);
+    }
+
+    /**
+     * Bentuk data pesan untuk halaman React.
+     *
+     * @param  Collection<int, ChatMessage>  $messages
+     * @return Collection<int, array<string, mixed>>
+     */
+    private function presentMessages(Collection $messages): Collection
+    {
+        return $messages->map(fn (ChatMessage $message) => [
+            'id' => $message->id,
+            'role' => $message->role,
+            'content' => $message->content,
+            'created_at' => $message->created_at?->toIso8601String(),
+            'recommendation' => $message->mealRecommendation ? [
+                'target_tdee_kcal' => (float) $message->mealRecommendation->target_tdee_kcal,
+                'total_energy_kcal' => (float) $message->mealRecommendation->total_energy_kcal,
+                'energy_diff_kcal' => (float) $message->mealRecommendation->energy_diff_kcal,
+                'ccr_percent' => (float) $message->mealRecommendation->ccr_percent,
+                'is_compliant' => $message->mealRecommendation->is_compliant,
+                'retry_count' => $message->mealRecommendation->retry_count,
+                'meals' => $message->mealRecommendation->items
+                    ->groupBy('meal_time')
+                    ->map(fn ($items, $mealTime) => [
+                        'meal_time' => $mealTime,
+                        'items' => $items->map(fn ($item) => [
+                            'food_name' => $item->tkpiFood->food_name,
+                            'portion_gram' => (float) $item->portion_gram,
+                            'energy_kcal' => (float) $item->calculated_energy_kcal,
+                        ])->values(),
+                    ])->values(),
+            ] : null,
+        ])->values();
     }
 }

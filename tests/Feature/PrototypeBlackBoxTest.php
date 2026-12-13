@@ -149,6 +149,9 @@ class PrototypeBlackBoxTest extends TestCase
         }
 
         $this->fakeRecommendation();
+
+        // Pengguna membuka halaman chat (sesi terbaru terpilih), lalu mengirim pesan.
+        $this->get('/chat')->assertOk();
         $this->post('/chat', ['message' => 'pesan-baru']);
 
         Http::assertSent(function (Request $request) {
